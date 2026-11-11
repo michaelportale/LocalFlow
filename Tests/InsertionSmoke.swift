@@ -310,7 +310,9 @@ enum InsertionSmoke {
         _ = fixture.send("clipboard")
         check(insertion.capture(), "clipboard-only native field is captured")
         check(insertion.insert("pasted").contains("Pasting"), "delivery starts with a single paste request")
+        let pendingTarget = insertion.targetName
         check(insertion.busy && !insertion.capture(), "a pending paste prevents a second dictation capture")
+        check(pendingTarget != nil && insertion.targetName == pendingTarget, "a rejected capture during a pending paste keeps the pending paste's target")
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
         check(fixture.send("state")["clipboard"] == "alpha pasted gamma", "native paste replaces the captured selection")
         check(fixture.send("state")["clipboardPasteCount"] == "1", "verification never sends another paste")

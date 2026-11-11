@@ -1,0 +1,13 @@
+test-insertion.sh
+test-vocabulary.sh
+test-preparation.sh
+build.sh
+Sources/TextInsertion.swift
+TextInsertion.swift
+SpeechPreparation.swift
+Dictation.swift
+AGENTS.md
+PasteExpectation
+Parakeet
+Codex
+Claude Code

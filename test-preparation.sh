@@ -5,7 +5,7 @@ mkdir -p .build/module-cache
 xcrun swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
   -module-cache-path .build/module-cache \
   Sources/Session.swift Sources/Shortcut.swift Sources/AudioConversion.swift Sources/Vocabulary.swift \
-  Sources/Dictation.swift Sources/SpeechPreparation.swift Tests/PreparationChecks.swift \
+  Sources/Dictation.swift Sources/SpeechPreparation.swift Sources/Corrections.swift Sources/Cleanup.swift Sources/Finishing.swift Tests/PreparationChecks.swift \
   -framework AVFoundation -framework Speech -framework Carbon -framework ApplicationServices \
   -o .build/preparation-checks
 .build/preparation-checks

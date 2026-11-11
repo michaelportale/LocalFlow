@@ -6,7 +6,9 @@ import ApplicationServices
 final class Dictation {
     private(set) var session = DictationSession()
     var onChange: (() -> Void)?
-    var onComplete: ((String) -> Void)?
+    var onComplete: ((DeliveredTranscript) -> Void)?
+    let finisher = TranscriptFinisher()
+    private(set) var releasedAt: ContinuousClock.Instant?
     private(set) var message = "Click Set up to prepare local dictation."
     private var engine: AVAudioEngine?
     private var analyzer: SpeechAnalyzer?
@@ -182,6 +184,8 @@ final class Dictation {
 
     func stop() {
         guard let id = session.stop() else { return }
+        let released = ContinuousClock.now
+        releasedAt = released
         guard engine?.isRunning == true, let analyzer else {
             fail(id, "Stopped before the microphone started. Try again when ready.")
             return
@@ -202,10 +206,21 @@ final class Dictation {
                 try await analyzer.finalizeAndFinishThroughEndOfInput()
                 try await results?.value
                 guard session.id == id else { return }
-                let text = session.complete(id: id, text: session.text)
+                timingLog.log("recognition_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public)")
+                // Cleanup runs while the session is still finishing, so Escape cancels it and stale output is dropped.
+                let raw = session.text
+                var delivered: DeliveredTranscript?
+                if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    guard let finished = await finisher.finish(raw, isCurrent: { [weak self] in
+                        !Task.isCancelled && self?.session.id == id && self?.session.phase == .finishing
+                    }) else { return }
+                    delivered = finished
+                }
+                guard session.id == id else { return }
+                let text = session.complete(id: id, text: raw)
                 cleanUp()
                 show(text == nil ? "No speech recognized. Nothing was inserted." : "Transcript ready.")
-                if let text { onComplete?(text) }
+                if text != nil, let delivered { onComplete?(delivered) }
             } catch {
                 if session.id == id { fail(id, "Recognition failed: \(error.localizedDescription). Copy any partial text manually.") }
             }

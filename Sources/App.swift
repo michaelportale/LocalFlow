@@ -32,7 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var previousPhase: DictationSession.Phase = .idle
     private var isPreview = false
     private var recoveredText = ""
+    private var lastDelivery: DeliveredTranscript?
+    private var cleanupConfig = TranscriptCleanup()
     private var lastResultMessage: String?
+    private var copyOriginalButton: NSButton!
+    private let editsSummary = NSTextField(wrappingLabelWithString: "")
+    private let correctionsEditor = NSTextView()
+    private let correctionsStatus = NSTextField(wrappingLabelWithString: "")
+    private var cleanupToggle: NSButton!
+    private static let cleanupDefaultsKey = "cleanupEnabled"
     private var sections: [NSView] = []
     private var tabs: NSSegmentedControl!
     private let readiness = NSTextField(labelWithString: "Checking setup…")
@@ -54,14 +62,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         microphoneIndicator = MicrophoneIndicator()
         buildWindow()
         buildMenu()
+        UserDefaults.standard.register(defaults: [Self.cleanupDefaultsKey: true])
         reloadVocabulary()
+        reloadCorrections()
+        dictation.finisher.cleanup = { [weak self] in self?.cleanupConfig ?? TranscriptCleanup() }
+        dictation.finisher.isEnabled = { UserDefaults.standard.bool(forKey: Self.cleanupDefaultsKey) }
         dictation.onChange = { [weak self] in self?.refresh() }
-        dictation.onComplete = { [weak self] text in
+        dictation.onComplete = { [weak self] delivered in
             guard let self else { return }
-            let result = self.isPreview ? "Preview ready. Copy it, or use Fn from another app to insert directly." : self.insertion.insert(text)
+            self.lastDelivery = delivered
+            let result = self.isPreview ? "Preview ready. Copy it, or use Fn from another app to insert directly." : self.insertion.insert(delivered.text)
+            if let released = self.dictation.releasedAt {
+                timingLog.log("release_to_paste_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) preview=\(self.isPreview, privacy: .public)")
+            }
             self.notify(result)
         }
-        insertion.onDelivery = { [weak self] result in self?.notify(result) }
+        insertion.onDelivery = { [weak self] result in
+            if let released = self?.dictation.releasedAt {
+                timingLog.log("release_to_delivery_check_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) confirmed=\(result.hasPrefix("Inserted"), privacy: .public)")
+            }
+            self?.notify(result)
+        }
         keys.isActive = { [weak self] in self?.dictation.session.phase != .idle }
         keys.onStart = { [weak self] in self?.startDictation(preview: false) }
         keys.onStop = { [weak self] in self?.dictation.stop() }
@@ -277,7 +298,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.font = .systemFont(ofSize: 15, weight: .semibold)
         status.textColor = .labelColor
         status.setContentCompressionResistancePriority(.required, for: .vertical)
-        let receipt = column([status, destination], spacing: 5)
+        editsSummary.identifier = NSUserInterfaceItemIdentifier("cleanupSummary")
+        editsSummary.font = .systemFont(ofSize: 11)
+        editsSummary.textColor = .secondaryLabelColor
+        editsSummary.maximumNumberOfLines = 3
+        let receipt = column([status, destination, editsSummary], spacing: 5)
         for view in receipt.arrangedSubviews { view.widthAnchor.constraint(equalTo: receipt.widthAnchor).isActive = true }
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -337,7 +362,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let privacy = NSStackView(views: [privacyIcon, label("Audio stays on this Mac", size: 11, color: .secondaryLabelColor)])
         privacy.spacing = 6
         privacy.alignment = .centerY
-        let recovery = NSStackView(views: [privacy, NSView(), copyButton])
+        copyOriginalButton = button("Copy original", #selector(copyOriginal))
+        copyOriginalButton.identifier = NSUserInterfaceItemIdentifier("copyOriginal")
+        copyOriginalButton.toolTip = "Copy the recognizer's words before cleanup."
+        let recovery = NSStackView(views: [privacy, NSView(), copyOriginalButton, copyButton])
         recovery.spacing = 8
         recovery.alignment = .centerY
         let controls = NSStackView(views: [toggleButton, cancelButton, NSView(), label("Fn / Globe", size: 11, color: .secondaryLabelColor)])
@@ -366,11 +394,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         importButton = button("Import from notes…", #selector(importVocabulary))
         let vocabularyControls = NSStackView(views: [button("Save vocabulary", #selector(saveVocabulary)), importButton, button("Reload", #selector(reloadVocabulary))])
         vocabularyControls.spacing = 8
+        let correctionsScroll = NSScrollView()
+        correctionsScroll.hasVerticalScroller = true
+        correctionsScroll.autohidesScrollers = true
+        correctionsScroll.borderType = .bezelBorder
+        for editor in [correctionsEditor] {
+            editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+            editor.isRichText = false
+            editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false
+            editor.isAutomaticQuoteSubstitutionEnabled = false
+            editor.isAutomaticDashSubstitutionEnabled = false
+            editor.textContainerInset = NSSize(width: 12, height: 10)
+            editor.isVerticallyResizable = true
+            editor.autoresizingMask = [.width]
+            editor.textContainer?.widthTracksTextView = true
+        }
+        correctionsEditor.setAccessibilityLabel("Corrections, one per line: heard -> written")
+        correctionsScroll.documentView = correctionsEditor
+        correctionsScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
+        correctionsStatus.font = .systemFont(ofSize: 12)
+        correctionsStatus.textColor = .secondaryLabelColor
+        let correctionControls = NSStackView(views: [button("Save corrections", #selector(saveCorrections)), button("Undo last save", #selector(undoCorrections))])
+        correctionControls.spacing = 8
         let vocabularyView = column([
             label("Your words, spelled your way.", size: 20, weight: .semibold),
-            label("Names, projects, and phrases you use. One per line, up to 100. Saved words guide recognition from your next recording.", size: 13, color: .secondaryLabelColor),
+            label("Names, projects, and phrases you use. One per line, up to 100. Saved words guide recognition from your next recording. File names such as Sources/App.swift also fix their spoken form (“sources slash app dot swift”).", size: 13, color: .secondaryLabelColor),
             vocabularyScroll, vocabularyControls, vocabularyStatus,
-            label("Import reads local note titles and project names. Review the words, then save. Your notes are never uploaded.", size: 11, color: .secondaryLabelColor)
+            label("Import reads local note titles and project names. Review the words, then save. Your notes are never uploaded.", size: 11, color: .secondaryLabelColor),
+            divider(),
+            label("Corrections", size: 15, weight: .semibold),
+            label("When a word keeps coming out wrong, add what you see and what you meant: kuba -> Mukuba. Applied after recognition, whole phrases only. Single everyday words are refused so normal text is never rewritten.", size: 12, color: .secondaryLabelColor),
+            correctionsScroll, correctionControls, correctionsStatus
         ], spacing: 16)
         modelButton = button("Download…", #selector(downloadModel))
         micButton = button("Allow…", #selector(allowMicrophone))
@@ -386,6 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             setupRow("Microphone", detail: "Records only when you start dictation.", state: micState, button: micButton),
             setupRow("Insert into your apps", detail: "Accessibility enables insertion and Fn control.", state: accessState, button: accessButton),
             setupRow("Fn / Globe key", detail: "If emoji or Apple Dictation opens, set “Press 🌐 key to” to Do Nothing.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
+            cleanupToggleRow(),
             button("Refresh setup", #selector(refreshSetup)),
             label("Backup shortcut: Control–Shift–D. Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
             versionLabel
@@ -423,6 +479,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             vocabularyEditor.string = terms.joined(separator: "\n")
             vocabularyStatus.stringValue = "\(terms.count) saved terms · used from your next recording"
         } catch { vocabularyStatus.stringValue = error.localizedDescription }
+        rebuildCleanup()
+    }
+
+    private func rebuildCleanup() {
+        cleanupConfig = TranscriptCleanup(rules: (try? CorrectionRules.load()) ?? [], terms: (try? PersonalVocabulary.load()) ?? [])
+    }
+
+    private func reloadCorrections() {
+        do {
+            let lines = try CorrectionRules.lines()
+            correctionsEditor.string = lines.joined(separator: "\n")
+            correctionsStatus.stringValue = "\(try CorrectionRules.load().count) corrections · applied from your next recording"
+        } catch { correctionsStatus.stringValue = error.localizedDescription }
+        rebuildCleanup()
+    }
+
+    @objc private func saveCorrections() {
+        do {
+            try CorrectionRules.save(correctionsEditor.string.components(separatedBy: .newlines))
+            reloadCorrections()
+        } catch { correctionsStatus.stringValue = error.localizedDescription }
+    }
+
+    @objc private func undoCorrections() {
+        do {
+            let undone = try CorrectionRules.undo()
+            reloadCorrections()
+            if !undone { correctionsStatus.stringValue = "Nothing to undo. Only the most recent save can be undone." }
+        } catch { correctionsStatus.stringValue = error.localizedDescription }
+    }
+
+    private func cleanupToggleRow() -> NSView {
+        cleanupToggle = NSButton(checkboxWithTitle: "Clean up transcripts before inserting", target: self, action: #selector(toggleCleanup))
+        cleanupToggle.identifier = NSUserInterfaceItemIdentifier("cleanupToggle")
+        cleanupToggle.state = UserDefaults.standard.bool(forKey: Self.cleanupDefaultsKey) ? .on : .off
+        return column([cleanupToggle, label("Removes um/uh and stutters, resolves clear spoken corrections (“Tuesday, sorry, Wednesday”), applies your corrections and file names, and formats spoken lists. Your original words stay available with Copy original.", size: 11, color: .secondaryLabelColor)], spacing: 4)
+    }
+
+    @objc private func toggleCleanup() {
+        UserDefaults.standard.set(cleanupToggle.state == .on, forKey: Self.cleanupDefaultsKey)
+    }
+
+    @objc private func copyOriginal() {
+        guard let raw = lastDelivery?.raw else { return }
+        insertion.restoreClipboardNow()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(raw, forType: .string)
+        notify("Copied. Paste your words wherever you want.")
     }
 
     @objc private func saveVocabulary() {
@@ -470,7 +574,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         previousPhase = phase
         if !dictation.session.text.isEmpty { recoveredText = dictation.session.text }
+        // After a delivery, recovery shows what was pasted; Copy original keeps the recognizer's words.
+        if phase == .idle, let lastDelivery, lastDelivery.raw == recoveredText { recoveredText = lastDelivery.text }
         transcript.string = dictation.session.phase == .idle ? recoveredText : dictation.session.text
+        let delivered = phase == .idle ? lastDelivery : nil
+        copyOriginalButton.isHidden = delivered?.cleaned != true
+        editsSummary.isHidden = delivered == nil || (delivered!.edits.isEmpty && delivered!.modelNote == nil)
+        if let delivered { editsSummary.stringValue = Self.summary(delivered) }
         transcript.textStorage?.addAttribute(.paragraphStyle, value: transcriptParagraph, range: NSRange(location: 0, length: (transcript.string as NSString).length))
         emptyTranscript.isHidden = !transcript.string.isEmpty
         toggleButton.title = phase == .recording ? "Finish dictation" : phase == .finishing ? "Finishing…" : "Test microphone…"
@@ -524,6 +634,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    static func summary(_ delivered: DeliveredTranscript) -> String {
+        let names: [CleanupEdit.Kind: String] = [.rule: "correction", .term: "file or term spelling", .command: "spoken command", .filler: "filler",
+                                                 .repetition: "repeated word", .repair: "spoken correction", .list: "list", .paragraph: "paragraph break"]
+        var counts: [(String, Int)] = []
+        for edit in delivered.edits {
+            let name = names[edit.kind]!
+            if let index = counts.firstIndex(where: { $0.0 == name }) { counts[index].1 += 1 } else { counts.append((name, 1)) }
+        }
+        let parts = counts.map { $0.1 == 1 ? "1 \($0.0)" : "\($0.1) \($0.0)s" }
+        var text = parts.isEmpty ? "" : "Cleaned up: " + parts.joined(separator: ", ") + "."
+        let repairs = delivered.edits.filter { $0.kind == .repair || $0.kind == .rule }.prefix(2).map { "“\($0.before.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))” → “\($0.after)”" }
+        if !repairs.isEmpty { text += " " + repairs.joined(separator: " · ") }
+        if let note = delivered.modelNote { text += (text.isEmpty ? "" : " ") + note }
+        return text
+    }
+
     @objc func toggle() {
         if dictation.session.phase == .recording { dictation.stop(); return }
         startDictation(preview: false)
@@ -535,6 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         isPreview = preview
         if !preview && !insertion.capture() { notify(insertion.captureMessage); return }
         lastResultMessage = nil
+        lastDelivery = nil
         if !preview { panel.orderOut(nil) }
         dictation.start()
         if dictation.session.phase == .idle { notify(dictation.message) }

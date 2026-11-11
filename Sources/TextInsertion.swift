@@ -159,15 +159,16 @@ final class TextInsertion {
 
     @discardableResult
     func capture() -> Bool {
+        // A pending paste still owns its captured target; leave it intact.
+        guard !busy else {
+            captureMessage = "The previous paste is still finishing. Try dictation again in a moment."
+            return false
+        }
         targetPID = nil
         targetField = nil
         selection = nil
         targetName = nil
         reads.reset()
-        guard !busy else {
-            captureMessage = "The previous paste is still finishing. Try dictation again in a moment."
-            return false
-        }
         guard isTrusted() else {
             captureMessage = "Enable LocalFlow in System Settings → Privacy & Security → Accessibility, then focus a text field."
             return false
@@ -270,7 +271,7 @@ final class TextInsertion {
         down.postToPid(pid)
         up.postToPid(pid)
         let deadline = DispatchTime.now() + 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline)
         }
         return "Pasting into the original text field…"
@@ -295,7 +296,7 @@ final class TextInsertion {
             if pendingPaste.complete(operation) { onDelivery?(message) }
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.1, deadline)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.05, deadline)) { [weak self] in
             self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline)
         }
     }

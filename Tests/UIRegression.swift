@@ -5,7 +5,9 @@ import AppKit
 final class Dictation {
     var session = DictationSession()
     var onChange: (() -> Void)?
-    var onComplete: ((String) -> Void)?
+    var onComplete: ((DeliveredTranscript) -> Void)?
+    let finisher = TranscriptFinisher()
+    var releasedAt: ContinuousClock.Instant?
     var message = "Local model: ready · Microphone: allowed\nAutomatic insertion: allowed"
     var microphoneIsOn = false
     var modelIsReady = true
