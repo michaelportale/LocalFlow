@@ -64,7 +64,7 @@ final class TranscriptFinisher {
         return DeliveredTranscript(raw: raw, text: text, edits: edits, modelNote: note)
     }
 
-    static func milliseconds(_ duration: Duration) -> Double {
+    nonisolated static func milliseconds(_ duration: Duration) -> Double {
         Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
 

@@ -50,6 +50,9 @@ enum CleanupChecks {
         expect("I think we should, we should probably split this into two pull requests.", "I think we should probably split this into two pull requests.", "repeated phrase")
         expect("Can you, can you check the logs?", "Can you check the logs?", "repeated question opener")
         expect("We hit an uh-oh moment.", "We hit an uh-oh moment.", "uh-oh is a word")
+        expect("And, you know, he's still got a few years.", "And he's still got a few years.", "comma-isolated you know")
+        expect("It was, like, fine.", "It was fine.", "comma-isolated like")
+        expect("I feel like it works, you know? I like it, like I said.", "I feel like it works, you know? I like it, like I said.", "like and you know with meaning are kept")
 
         // Formatting.
         expect("Here is the plan. First, reproduce the bug. Second, write a failing test. Third, fix it and run the full suite.",
@@ -80,6 +83,21 @@ enum CleanupChecks {
         expect("Check whether paste expectation handles it in dynasty GM.", "Check whether PasteExpectation handles it in Dynasty GM.", "explicit phrase rules", vocab)
         expect("The speech preparation was slow.", "The speech preparation was slow.", "a code term needs its separators spoken", vocab)
         expect("Open notes/test-insertion.sh.backup", "Open notes/test-insertion.sh.backup", "terms do not rewrite inside longer paths", vocab)
+
+        expect("Run test dash insertion.sh and bash build dot sh.", "Run test-insertion.sh and bash build.sh.", "generic spoken file names")
+        expect("Open readme dot MD.", "Open readme.md.", "spoken extension")
+        expect("I'll dot the i's and cross the t's.", "I'll dot the i's and cross the t's.", "dot as an ordinary verb")
+        expect("We need a long dash short answer.", "We need a long dash short answer.", "dash without a file name")
+
+        let ordinary: (String) -> Bool = { ["tape", "tank", "cook", "james", "open", "gym", "dell"].contains($0) }
+        let names = TranscriptCleanup(terms: ["Carnell Tate", "Quinshon Judkins", "James Cook", "Tank Dell", "openGym", "Kimani Vidal"], isOrdinaryWord: ordinary)
+        expect("I traded for Carnell tape.", "I traded for Carnell Tate.", "near-miss name with an exact distinctive anchor", names)
+        expect("Should I trade Quinchin Judkins?", "Should I trade Quinshon Judkins?", "close first-name spelling", names)
+        expect("Kamani Vidal and opengym.", "Kimani Vidal and openGym.", "casing and near-miss", names)
+        expect("I like to cook with james.", "I like to cook with james.", "ordinary words never become a name without an anchor", names)
+        expect("We went to the open gym.", "We went to the open gym.", "CamelCase names are not joined from ordinary words", names)
+        expect("Tank bell is fine.", "Tank bell is fine.", "no anchor means no fuzzy match", names)
+        expect("Carnell paste.", "Carnell paste.", "different first letter is not a near miss", names)
 
         let edits = vocab.clean("Um, run test dash insertion dot sh.").edits
         check(edits.map(\.kind) == [.term, .filler], "edits are recorded for review: \(edits)")

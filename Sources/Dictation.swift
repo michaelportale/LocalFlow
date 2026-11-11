@@ -19,6 +19,10 @@ final class Dictation {
     private var limit: Timer?
     private var hasTap = false
     private var conversion: AudioConversion?
+    /// Parakeet recordings buffer samples here; Apple recordings stream into `input`.
+    private var samples: SampleBuffer?
+    private var audioSink: ((AVAudioPCMBuffer) -> Bool)?
+    private var usesParakeet: Bool { RecognizerChoice.current == .parakeet }
     private var setupInProgress = false
     private(set) var modelIsReady = false
     private(set) var modelStatusMessage = "Checking…"
@@ -53,12 +57,24 @@ final class Dictation {
         let request = statusRequest
         Task {
             do {
-                let transcriber = try await Self.makeTranscriber()
-                let installed = await AssetInventory.status(forModules: [transcriber]) == .installed
+                let parakeet = usesParakeet
+                let installed: Bool
+                if parakeet {
+                    installed = ParakeetEngine.isInstalled
+                } else {
+                    let transcriber = try await Self.makeTranscriber()
+                    installed = await AssetInventory.status(forModules: [transcriber]) == .installed
+                }
                 guard session.phase == .idle, !setupInProgress, request == statusRequest else { return }
                 modelIsReady = installed
-                modelStatusMessage = installed ? "Ready" : "Download required"
-                if installed { preparation.warm() }
+                modelStatusMessage = installed ? (parakeet ? "Parakeet v2 ready" : "Ready") : (parakeet ? "Parakeet download required" : "Download required")
+                // Keep exactly one recognizer warm; neither opens the microphone.
+                if installed && parakeet {
+                    preparation.discard()
+                    Task { await ParakeetEngine.shared.prepare() }
+                } else if installed {
+                    preparation.warm()
+                }
                 let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
                 message = "Local model: \(installed ? "ready" : "download required") · Microphone: \(mic ? "allowed" : "setup required")\nAutomatic insertion: \(AXIsProcessTrusted() ? "allowed" : "Accessibility setup required")"
                 onChange?()
@@ -105,20 +121,60 @@ final class Dictation {
             return
         }
         guard let id = session.start() else { return }
+        let parakeet = usesParakeet
         show("Preparing local speech engine…")
         worker = Task {
             do {
-                let prepared = try await preparation.take()
-                guard !Task.isCancelled, session.id == id, session.phase == .recording else {
-                    await prepared.analyzer.cancelAndFinishNow()
-                    return
+                let format: AVAudioFormat
+                var startAnalyzer: (() async throws -> Void)?
+                if parakeet {
+                    guard ParakeetEngine.isInstalled else {
+                        throw LocalFlowError.message("The Parakeet model is not downloaded. Open LocalFlow → Setup, or choose Apple Dictation. Nothing was recorded.")
+                    }
+                    format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+                    let buffer = SampleBuffer()
+                    samples = buffer
+                    audioSink = { converted in
+                        guard let channel = converted.floatChannelData?[0] else { return false }
+                        buffer.append(channel, count: Int(converted.frameLength))
+                        return true
+                    }
+                } else {
+                    let prepared = try await preparation.take()
+                    guard !Task.isCancelled, session.id == id, session.phase == .recording else {
+                        await prepared.analyzer.cancelAndFinishNow()
+                        return
+                    }
+                    let transcriber = prepared.transcriber
+                    let analyzer = prepared.analyzer
+                    format = prepared.format
+                    self.analyzer = analyzer
+                    let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(100))
+                    input = continuation
+                    audioSink = { converted in
+                        if case .dropped = continuation.yield(AnalyzerInput(buffer: converted)) { return false }
+                        return true
+                    }
+                    results = Task {
+                        var committed = ""
+                        do {
+                            for try await result in transcriber.results {
+                                try Task.checkCancellation()
+                                guard self.session.id == id else { return }
+                                let phrase = String(result.text.characters)
+                                if result.isFinal { committed += phrase }
+                                let current = result.isFinal ? committed : committed + phrase
+                                if self.session.update(id: id, text: current) { self.onChange?() }
+                            }
+                        } catch {
+                            self.fail(id, "Recognition failed: \(error.localizedDescription). Copy any partial text manually.")
+                            throw error
+                        }
+                    }
+                    startAnalyzer = { try await analyzer.start(inputSequence: stream) }
                 }
-                let transcriber = prepared.transcriber
-                let analyzer = prepared.analyzer
-                let format = prepared.format
-                self.analyzer = analyzer
                 modelIsReady = true
-                modelStatusMessage = "Ready"
+                modelStatusMessage = parakeet ? "Parakeet v2 ready" : "Ready"
 
                 let engine = AVAudioEngine()
                 let node = engine.inputNode
@@ -128,14 +184,13 @@ final class Dictation {
                 }
                 let converter = try AudioConversion(from: natural, to: format)
                 conversion = converter
-                let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(100))
-                input = continuation
                 self.engine = engine
+                let sink = audioSink!
                 node.installTap(onBus: 0, bufferSize: 1024, format: natural) { [weak self] buffer, _ in
                     do {
                         let converted = try converter.convert(buffer)
                         guard converted.frameLength > 0 else { return }
-                        if case .dropped = continuation.yield(AnalyzerInput(buffer: converted)) {
+                        if !sink(converted) {
                             Task { @MainActor in self?.fail(id, "Speech engine fell behind; recording stopped. Copy any partial text manually.") }
                         }
                     } catch {
@@ -144,24 +199,7 @@ final class Dictation {
                     }
                 }
                 hasTap = true
-
-                results = Task {
-                    var committed = ""
-                    do {
-                        for try await result in transcriber.results {
-                            try Task.checkCancellation()
-                            guard self.session.id == id else { return }
-                            let phrase = String(result.text.characters)
-                            if result.isFinal { committed += phrase }
-                            let current = result.isFinal ? committed : committed + phrase
-                            if self.session.update(id: id, text: current) { self.onChange?() }
-                        }
-                    } catch {
-                        self.fail(id, "Recognition failed: \(error.localizedDescription). Copy any partial text manually.")
-                        throw error
-                    }
-                }
-                try await analyzer.start(inputSequence: stream)
+                try await startAnalyzer?()
                 try Task.checkCancellation()
                 guard session.id == id, session.phase == .recording else { return }
                 engine.prepare()
@@ -186,7 +224,8 @@ final class Dictation {
         guard let id = session.stop() else { return }
         let released = ContinuousClock.now
         releasedAt = released
-        guard engine?.isRunning == true, let analyzer else {
+        let analyzer = self.analyzer, buffered = samples
+        guard engine?.isRunning == true, analyzer != nil || buffered != nil else {
             fail(id, "Stopped before the microphone started. Try again when ready.")
             return
         }
@@ -203,10 +242,18 @@ final class Dictation {
         if let deadline { RunLoop.main.add(deadline, forMode: .common) }
         worker = Task {
             do {
-                try await analyzer.finalizeAndFinishThroughEndOfInput()
-                try await results?.value
+                if let buffered {
+                    let audio = buffered.take()
+                    let text = try await ParakeetEngine.shared.transcribe(audio)
+                    guard session.id == id else { return }
+                    _ = session.update(id: id, text: text)
+                    timingLog.log("audio_s=\(Double(audio.count) / 16_000, privacy: .public)")
+                } else if let analyzer {
+                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                    try await results?.value
+                }
                 guard session.id == id else { return }
-                timingLog.log("recognition_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public)")
+                timingLog.log("recognition_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) backend=\(buffered == nil ? "apple" : "parakeet", privacy: .public)")
                 // Cleanup runs while the session is still finishing, so Escape cancels it and stale output is dropped.
                 let raw = session.text
                 var delivered: DeliveredTranscript?
@@ -246,7 +293,32 @@ final class Dictation {
 
     func vocabularyDidChange() {
         preparation.discard()
-        if session.phase == .idle && modelIsReady && !isSuspended { preparation.warm() }
+        if session.phase == .idle && modelIsReady && !isSuspended && !usesParakeet { preparation.warm() }
+    }
+
+    /// Switching recognizers releases the idle one; neither opens the microphone.
+    func recognizerDidChange() {
+        preparation.discard()
+        if !usesParakeet { Task { await ParakeetEngine.shared.unload() } }
+        refreshStatus()
+    }
+
+    // Called only by the explicit, confirmed Parakeet download button.
+    func downloadParakeet() {
+        guard session.phase == .idle, !setupInProgress else { return }
+        setupInProgress = true
+        modelStatusMessage = "Downloading Parakeet… keep LocalFlow open"
+        show("Downloading the Parakeet model (about 450 MB) from Hugging Face. Audio never leaves this Mac.")
+        Task {
+            defer { setupInProgress = false; refreshStatus() }
+            do {
+                try await ParakeetEngine.download()
+                show(ParakeetEngine.isInstalled ? "Parakeet ready. Hold Fn in a text field to dictate." : "Parakeet download did not finish. Try again.")
+            } catch {
+                modelStatusMessage = "Download failed: \(error.localizedDescription)"
+                show(modelStatusMessage)
+            }
+        }
     }
 
     func show(_ text: String) {
@@ -267,13 +339,12 @@ final class Dictation {
         configurationObserver = nil
         engine?.stop()
         if hasTap { engine?.inputNode.removeTap(onBus: 0); hasTap = false }
-        if flush, let final = try conversion?.flush(), final.frameLength > 0 {
-            if case .dropped = input?.yield(AnalyzerInput(buffer: final)) {
-                throw LocalFlowError.message("The speech queue was full at the end of recording.")
-            }
+        if flush, let final = try conversion?.flush(), final.frameLength > 0, audioSink?(final) == false {
+            throw LocalFlowError.message("The speech queue was full at the end of recording.")
         }
         input?.finish()
         input = nil
+        audioSink = nil
         limit?.invalidate()
         limit = nil
     }
@@ -286,10 +357,11 @@ final class Dictation {
         results = nil
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
         analyzer = nil
+        samples = nil
         engine = nil
         conversion = nil
         deadline?.invalidate()
         deadline = nil
-        if modelIsReady && !isSuspended { preparation.warm() }
+        if modelIsReady && !isSuspended && !usesParakeet { preparation.warm() }
     }
 }

@@ -86,8 +86,10 @@ def meaning_flags(raw: str, final: str, case: dict, edits: list) -> list:
     removed = sum(len(NEG.findall(e)) for e in edits if e.startswith("repair:") or e.startswith("repetition:"))
     if len(NEG.findall(final)) < len(NEG.findall(raw)) - removed:
         flags.append("negation removed")
+    folded = final.lower().replace(":", ".")
     for token in set(CODE.findall(raw)) | set(NUM.findall(raw)):
-        if token not in final and token.lower() not in allowed and token.rstrip(".") not in final:
+        t = token.rstrip(".").lower().replace(":", ".")
+        if t not in folded and t not in allowed:
             flags.append(f"lost '{token}'")
     return flags
 

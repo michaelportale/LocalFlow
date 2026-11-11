@@ -123,6 +123,92 @@ enum OrdinaryWords {
     }
 }
 
+/// Repairs a near-miss of a multiword name from the user's vocabulary, e.g. "Carnell tape" → "Carnell Tate".
+/// It needs an anchor: a distinctive word of the name (not an ordinary dictionary word) heard exactly.
+/// Every other word must be the same or a close spelling with the same first letter. Single names only fix casing.
+struct NameTerm {
+    let term: String
+    private let words: [String]
+    private let anchors: Set<Int>
+
+    init?(_ term: String, isOrdinaryWord: (String) -> Bool) {
+        let parts = term.split(separator: " ").map(String.init)
+        guard (1...3).contains(parts.count), parts.allSatisfy({ $0.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" } }),
+              parts.contains(where: { $0.contains(where: \.isUppercase) }) else { return nil }
+        let anchors = Set(parts.indices.filter { parts[$0].count >= 4 && !isOrdinaryWord(parts[$0].lowercased()) })
+        guard parts.count > 1 || !anchors.isEmpty else { return nil }
+        self.term = term
+        words = parts.map { $0.lowercased() }
+        self.anchors = anchors
+    }
+
+    var count: Int { words.count }
+    var initial: Character? { words.first?.first }
+
+    /// One pass over the text for all names: tokens are computed once, longer names win, matches never overlap.
+    static func apply(_ names: [NameTerm], to text: String, edits: inout [CleanupEdit]) -> String {
+        guard !names.isEmpty else { return text }
+        let tokens = TranscriptCleanup.allWords(in: text)
+        let ns = text as NSString
+        let byInitial = Dictionary(grouping: names, by: { $0.initial })
+        func whitespaceBetween(_ a: TranscriptCleanup.Word, _ b: TranscriptCleanup.Word) -> Bool {
+            (NSMaxRange(a.range)..<b.range.location).allSatisfy { index in
+                let c = ns.character(at: index)
+                return c == 32 || c == 9
+            }
+        }
+        var replacements: [(NSRange, String)] = []
+        var i = 0
+        while i < tokens.count {
+            var matched: NameTerm?
+            for name in byInitial[tokens[i].norm.first] ?? [] where i + name.count <= tokens.count {
+                let window = tokens[i..<(i + name.count)]
+                guard zip(window, window.dropFirst()).allSatisfy(whitespaceBetween), name.matches(window.map(\.norm)) else { continue }
+                if matched == nil || name.count > matched!.count { matched = name }
+            }
+            guard let name = matched else { i += 1; continue }
+            let range = NSRange(location: tokens[i].range.location, length: NSMaxRange(tokens[i + name.count - 1].range) - tokens[i].range.location)
+            replacements.append((range, name.term))
+            i += name.count
+        }
+        let result = NSMutableString(string: text)
+        for (range, term) in replacements.reversed() {
+            let before = ns.substring(with: range)
+            guard before != term else { continue }
+            result.replaceCharacters(in: range, with: term)
+            edits.append(CleanupEdit(kind: .term, before: before, after: term))
+        }
+        return result as String
+    }
+
+    private func matches(_ heard: [String]) -> Bool {
+        var fuzzy = false
+        for (index, word) in words.enumerated() {
+            if heard[index] == word { continue }
+            guard let a = heard[index].first, let b = word.first, a == b,
+                  Self.distance(heard[index], word) <= max(1, word.count / 4) else { return false }
+            fuzzy = true
+        }
+        // A near-miss needs an exactly heard anchor; an exact match only fixes casing.
+        return !fuzzy || anchors.contains { heard[$0] == words[$0] }
+    }
+
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        var row = Array(0...b.count)
+        for i in 1...max(a.count, 1) where !a.isEmpty {
+            var previous = row[0]
+            row[0] = i
+            for j in 1...max(b.count, 1) where !b.isEmpty {
+                let current = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] == b[j - 1] ? 0 : 1))
+                previous = current
+            }
+        }
+        return a.isEmpty ? b.count : row[b.count]
+    }
+}
+
 /// Spoken forms of a code-like vocabulary term, e.g. "Sources/TextInsertion.swift" heard as
 /// "sources slash text insertion dot swift". Only terms with '.', '/', '_' or '-' between
 /// alphanumerics qualify, so ordinary phrases can never be rewritten by vocabulary alone.

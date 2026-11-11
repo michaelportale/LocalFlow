@@ -4,22 +4,25 @@ Read [README.md](README.md) for setup, dictation behavior, and the full test mat
 
 ## Project map
 
-LocalFlow is a native macOS dictation utility written in Swift and AppKit. It targets Apple silicon and macOS 26 or later. The shell scripts build with Xcode and system frameworks.
+LocalFlow is a native macOS dictation utility written in Swift and AppKit. It targets Apple silicon and macOS 26 or later. `build.sh` builds with SwiftPM and one pinned dependency, FluidAudio 0.18.2, for the Parakeet recognizer (`LOCALFLOW_NO_PARAKEET=1` builds the Apple-only app with system frameworks). The test scripts compile individual sources with `swiftc`; `Parakeet.swift` compiles to a stub without FluidAudio.
 
 | Area | Source |
 | --- | --- |
 | Session orchestration and settings | [App.swift](Sources/App.swift), [Session.swift](Sources/Session.swift) |
-| Capture, recognition, and analyzer preparation | [Dictation.swift](Sources/Dictation.swift), [AudioConversion.swift](Sources/AudioConversion.swift), [SpeechPreparation.swift](Sources/SpeechPreparation.swift) |
+| Capture, recognition, and analyzer preparation | [Dictation.swift](Sources/Dictation.swift), [AudioConversion.swift](Sources/AudioConversion.swift), [SpeechPreparation.swift](Sources/SpeechPreparation.swift), [Parakeet.swift](Sources/Parakeet.swift) |
+| Transcript cleanup between recognition and paste | [Cleanup.swift](Sources/Cleanup.swift), [Finishing.swift](Sources/Finishing.swift) |
 | Shortcut and recording indicator | [Shortcut.swift](Sources/Shortcut.swift), [MicrophoneIndicator.swift](Sources/MicrophoneIndicator.swift) |
 | Destination checks and paste delivery | [TextInsertion.swift](Sources/TextInsertion.swift) |
-| Personal vocabulary | [Vocabulary.swift](Sources/Vocabulary.swift) |
+| Personal vocabulary and explicit corrections | [Vocabulary.swift](Sources/Vocabulary.swift), [Corrections.swift](Sources/Corrections.swift) |
+| Replay benchmark | [bench/](bench) — see the README's Benchmark section |
 
 ## Behavior to preserve
 
 - Keep audio and transcripts on device. Capture audio only after an explicit recording action. Require explicit consent for speech model downloads and persistent recording storage.
 - Keep shortcut dictation from stealing focus. Revalidate the captured destination before pasting, respect protected fields, and preserve clipboard ownership. Cancellation and stale results must never paste. Never synthesize Return or Send.
 - Keep transcripts recoverable when delivery fails. Distinguish confirmed insertion from an attempted paste.
-- Evaluate recognition and formatting changes with representative real speech and release-to-insertion timing. Check that edits preserve instructions, negation, names, numbers, and code. The synthetic speech smoke test establishes basic operation.
+- Cleanup only deletes or rearranges the speaker's words, except explicit user corrections and vocabulary spellings. It runs while the session is finishing, so Escape cancels it; the raw transcript stays available through Copy original. Ambiguous corrections stay as spoken.
+- Evaluate recognition and formatting changes with representative real speech and release-to-insertion timing. Never tune on `wispr-holdout` or `h*` recordings; they are the final evaluation set. Check that edits preserve instructions, negation, names, numbers, and code. The synthetic speech smoke test establishes basic operation.
 
 ## Build and verify
 
@@ -32,6 +35,11 @@ Run from the project root. Select checks based on the behavior changed.
 | Vocabulary | `bash test-vocabulary.sh` |
 | Insertion logic | `bash test-insertion.sh` |
 | Speech preparation | `bash test-preparation.sh` |
+| Cleanup and corrections | `bash test-cleanup.sh` |
+| Finishing stage: deadline, cancellation, stale results | `bash test-finishing.sh` |
+| Native window rendering with stubs | `bash test-ui.sh` |
+| Recognizer + cleanup on audio files, no microphone | `dist/LocalFlow.app/Contents/MacOS/LocalFlow --replay file.wav [--print-text]` |
+| Four-configuration benchmark | see README → Benchmark |
 | Compile and sign the local bundle | `bash build.sh` |
 
 - See the README for native window, microphone, and speech model checks. State which live behaviors you actually exercised, especially physical Fn and insertion into another app.

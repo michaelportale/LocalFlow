@@ -21,6 +21,8 @@ final class Dictation {
     func suspend() { cancel() }
     func resume() { refreshStatus() }
     func vocabularyDidChange() {}
+    func recognizerDidChange() {}
+    func downloadParakeet() {}
     func show(_ text: String) { message = text; onChange?() }
 }
 

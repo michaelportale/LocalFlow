@@ -15,10 +15,14 @@ struct TranscriptCleanup {
     let rules: [CorrectionRule]
     private let spokenTerms: [SpokenTerm]
 
-    init(rules: [CorrectionRule] = [], terms: [String] = []) {
+    private let nameTerms: [NameTerm]
+
+    init(rules: [CorrectionRule] = [], terms: [String] = [], isOrdinaryWord: (String) -> Bool = OrdinaryWords.contains) {
         // Longer phrases first so an overlapping shorter rule or term cannot split them.
         self.rules = rules.sorted { $0.heard.count > $1.heard.count }
-        spokenTerms = terms.sorted { $0.count > $1.count }.compactMap(SpokenTerm.init)
+        let ordered = terms.sorted { $0.count > $1.count }
+        spokenTerms = ordered.compactMap(SpokenTerm.init)
+        nameTerms = ordered.compactMap { NameTerm($0, isOrdinaryWord: isOrdinaryWord) }
     }
 
     struct Result {
@@ -33,6 +37,8 @@ struct TranscriptCleanup {
         var text = Self.punctuation(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         for rule in rules { text = rule.apply(to: text, edits: &edits) }
         for term in spokenTerms { text = term.apply(to: text, edits: &edits) }
+        text = NameTerm.apply(nameTerms, to: text, edits: &edits)
+        text = Self.spokenFilenames(text, &edits)
         text = Self.commands(text, &edits)
         text = Self.fillers(text, &edits)
         text = Self.repetitions(text, &edits)
@@ -60,6 +66,23 @@ struct TranscriptCleanup {
         return text
     }
 
+    // MARK: Spoken file names without a vocabulary entry
+
+    private static let extensions = "swift|sh|zsh|md|py|js|ts|tsx|jsx|json|yaml|yml|toml|txt|rs|go|rb|java|kt|cpp|hpp|html|css|scss|plist|xml|csv|sql|env|lock|log"
+    private static let spokenExtension = pattern(#"(?<![\w./-])([a-z0-9_]+)\s+dot\s+("# + extensions + #")(?![\w-]|\.\w)"#)
+    private static let dashedFilename = pattern(#"(?<![\w./-])([a-z0-9_]+)\s+(?:dash|hyphen)\s+([a-z0-9_]+\.(?:"# + extensions + #"))(?![\w-]|\.\w)"#)
+
+    /// "build dot sh" → "build.sh"; "test dash insertion.sh" → "test-insertion.sh". Only known extensions qualify.
+    static func spokenFilenames(_ text: String, _ edits: inout [CleanupEdit]) -> String {
+        var text = replace(text, spokenExtension, .term, &edits) { m, s in s.substring(with: m.range(at: 1)) + "." + s.substring(with: m.range(at: 2)).lowercased() }
+        for _ in 0..<3 {
+            let next = replace(text, dashedFilename, .term, &edits) { m, s in s.substring(with: m.range(at: 1)) + "-" + s.substring(with: m.range(at: 2)) }
+            if next == text { break }
+            text = next
+        }
+        return text
+    }
+
     // MARK: Recognizer formatting quirks
 
     private static let dottedTime = pattern(#"(?<=\b(?:at|by|until|till|from|before|after|around|about) )(\d{1,2})\.([0-5]\d)(?![\d.]\w)"#)
@@ -78,8 +101,12 @@ struct TranscriptCleanup {
 
     private static let filler = pattern(#"(?<![\w-])(?:um+|uh+|uhm|erm)(?![\w'’-])\s*,?"#)
 
+    // Discourse fillers only when set off by commas on both sides: "and, you know, he" / "it was, like, fine".
+    private static let isolatedFiller = pattern(#",\s*(?:you know|like)\s*,(?=\s)"#)
+
     static func fillers(_ text: String, _ edits: inout [CleanupEdit]) -> String {
-        replace(text, filler, .filler, &edits) { _, _ in "" }
+        let text = replace(text, filler, .filler, &edits) { _, _ in "" }
+        return replace(text, isolatedFiller, .filler, &edits) { _, _ in "" }
     }
 
     // "that that" and "had had" are grammatical; they are deliberately absent.
@@ -321,6 +348,14 @@ struct TranscriptCleanup {
     struct Word { let text: String; let norm: String; let range: NSRange }
 
     private static let wordPattern = pattern(#"[\p{L}\p{N}][\p{L}\p{N}'’:./_-]*[\p{L}\p{N}]|[\p{L}\p{N}]"#, [])
+
+    static func allWords(in text: String) -> [Word] {
+        let ns = text as NSString
+        return wordPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
+            let token = ns.substring(with: $0.range)
+            return Word(text: token, norm: token.lowercased().replacingOccurrences(of: "’", with: "'"), range: $0.range)
+        }
+    }
 
     static func words(in text: String, upTo end: Int? = nil, from start: Int = 0) -> [Word] {
         let ns = text as NSString

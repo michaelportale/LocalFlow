@@ -365,10 +365,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         copyOriginalButton = button("Copy original", #selector(copyOriginal))
         copyOriginalButton.identifier = NSUserInterfaceItemIdentifier("copyOriginal")
         copyOriginalButton.toolTip = "Copy the recognizer's words before cleanup."
-        let recovery = NSStackView(views: [privacy, NSView(), copyOriginalButton, copyButton])
+        let fixButton = button("Add correction…", #selector(addCorrection))
+        fixButton.identifier = NSUserInterfaceItemIdentifier("addCorrection")
+        fixButton.toolTip = "Select misheard words in the transcript, then add what you meant."
+        let recovery = NSStackView(views: [fixButton, copyOriginalButton, NSView(), copyButton])
         recovery.spacing = 8
         recovery.alignment = .centerY
-        let controls = NSStackView(views: [toggleButton, cancelButton, NSView(), label("Fn / Globe", size: 11, color: .secondaryLabelColor)])
+        let controls = NSStackView(views: [toggleButton, cancelButton, NSView(), privacy])
         controls.spacing = 8
         controls.alignment = .centerY
         let dictationView = column([shortcut, divider(), receipt, transcriptSurface, recovery, divider(), controls], spacing: 16)
@@ -437,7 +440,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let setup = column([
             label("Ready when you are.", size: 20, weight: .semibold),
             label("Check access, then keep writing in your own app.", size: 13, color: .secondaryLabelColor),
-            setupRow("Local speech model", detail: "Apple speech recognition on this Mac.", state: modelState, button: modelButton),
+            recognizerRow(),
+            setupRow("Local speech model", detail: "The selected recognizer's model on this Mac.", state: modelState, button: modelButton),
             setupRow("Microphone", detail: "Records only when you start dictation.", state: micState, button: micButton),
             setupRow("Insert into your apps", detail: "Accessibility enables insertion and Fn control.", state: accessState, button: accessButton),
             setupRow("Fn / Globe key", detail: "If emoji or Apple Dictation opens, set “Press 🌐 key to” to Do Nothing.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
@@ -519,6 +523,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func toggleCleanup() {
         UserDefaults.standard.set(cleanupToggle.state == .on, forKey: Self.cleanupDefaultsKey)
+    }
+
+    @objc private func addCorrection() {
+        let selected = (transcript.string as NSString).substring(with: transcript.selectedRange()).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        guard !selected.isEmpty, !selected.contains("\n") else {
+            notify("Select the misheard words in the transcript, then choose Add correction.")
+            return
+        }
+        let existing = correctionsEditor.string.trimmingCharacters(in: .newlines)
+        correctionsEditor.string = (existing.isEmpty ? "" : existing + "\n") + "\(selected) -> "
+        tabs.selectedSegment = 1
+        changeSection()
+        panel.makeFirstResponder(correctionsEditor)
+        correctionsEditor.setSelectedRange(NSRange(location: (correctionsEditor.string as NSString).length, length: 0))
+        correctionsStatus.stringValue = "Type what you meant after the arrow, then Save corrections."
     }
 
     @objc private func copyOriginal() {
@@ -699,7 +718,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notify("Copied. Paste your words wherever you want.")
     }
 
+    private func recognizerRow() -> NSView {
+        let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+        picker.identifier = NSUserInterfaceItemIdentifier("recognizerPicker")
+        for choice in RecognizerChoice.allCases where choice == .apple || ParakeetEngine.isAvailable {
+            picker.addItem(withTitle: choice.title)
+            picker.lastItem?.representedObject = choice.rawValue
+        }
+        picker.selectItem(withTitle: RecognizerChoice.current.title)
+        picker.target = self
+        picker.action = #selector(changeRecognizer(_:))
+        return column([label("Recognizer", size: 14, weight: .semibold), picker,
+                       label("Parakeet transcribes once you release; Apple Dictation streams and uses your vocabulary as recognition hints. Both run on device; corrections and file names apply to either.", size: 11, color: .secondaryLabelColor)], spacing: 6)
+    }
+
+    @objc private func changeRecognizer(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String, dictation.session.phase == .idle else {
+            sender.selectItem(withTitle: RecognizerChoice.current.title)
+            return
+        }
+        UserDefaults.standard.set(raw, forKey: RecognizerChoice.defaultsKey)
+        dictation.recognizerDidChange()
+        refresh()
+    }
+
     @objc private func downloadModel() {
+        if RecognizerChoice.current == .parakeet {
+            let alert = NSAlert()
+            alert.messageText = "Download the Parakeet speech model?"
+            alert.informativeText = "LocalFlow will download Parakeet TDT 0.6B v2 (about 450 MB) from Hugging Face into Application Support/FluidAudio. This uses your internet connection once; transcription stays on your Mac and works offline afterwards."
+            alert.addButton(withTitle: "Download Parakeet")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn {
+                lastResultMessage = nil
+                dictation.downloadParakeet()
+            }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Download Apple’s local speech model?"
         alert.informativeText = "macOS will download US-English speech assets. Allow several GB of free disk space. This uses your internet connection; transcription stays on your Mac."
@@ -767,6 +822,43 @@ enum LocalFlowMain {
                 print("Accessibility trusted: \(AXIsProcessTrusted())")
                 print("No permissions requested, microphone opened, or assets downloaded.")
                 exit(0)
+            }
+            dispatchMain()
+        }
+        if let index = CommandLine.arguments.firstIndex(of: "--replay"), index + 1 < CommandLine.arguments.count {
+            // Microphone-free check of the shipped recognizer + cleanup path on audio files.
+            let files = Array(CommandLine.arguments[(index + 1)...])
+            Task {
+                do {
+                    let cleanup = TranscriptCleanup(rules: (try? CorrectionRules.load()) ?? [], terms: (try? PersonalVocabulary.load()) ?? [])
+                    let finisher = TranscriptFinisher(cleanup: { cleanup })
+                    let loadStart = ContinuousClock.now
+                    await ParakeetEngine.shared.prepare()
+                    print("parakeet installed=\(ParakeetEngine.isInstalled) load_ms=\(Int(TranscriptFinisher.milliseconds(loadStart.duration(to: .now))))")
+                    for file in files {
+                        let audio = try AVAudioFile(forReading: URL(fileURLWithPath: file))
+                        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+                        let source = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length))!
+                        try audio.read(into: source)
+                        let conversion = try AudioConversion(from: audio.processingFormat, to: format)
+                        let converted = try conversion.convert(source)
+                        var samples = Array(UnsafeBufferPointer(start: converted.floatChannelData![0], count: Int(converted.frameLength)))
+                        let tail = try conversion.flush()
+                        samples += UnsafeBufferPointer(start: tail.floatChannelData![0], count: Int(tail.frameLength))
+                        let start = ContinuousClock.now
+                        let raw = try await ParakeetEngine.shared.transcribe(samples)
+                        let recognized = ContinuousClock.now
+                        let delivered = await finisher.finish(raw, isCurrent: { true })
+                        print(String(format: "%@ audio_s=%.1f recognition_ms=%.0f cleanup_ms=%.1f edits=%d", URL(fileURLWithPath: file).lastPathComponent,
+                                     Double(samples.count) / 16_000, TranscriptFinisher.milliseconds(start.duration(to: recognized)),
+                                     TranscriptFinisher.milliseconds(recognized.duration(to: .now)), delivered?.edits.count ?? 0))
+                        if CommandLine.arguments.contains("--print-text") { print("  " + (delivered?.text ?? "")) }
+                    }
+                    exit(0)
+                } catch {
+                    fputs("replay failed: \(error.localizedDescription)\n", stderr)
+                    exit(1)
+                }
             }
             dispatchMain()
         }
