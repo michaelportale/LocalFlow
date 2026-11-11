@@ -9,7 +9,7 @@ enum DictationShortcut {
     static let label = "Right Option"
     static let symbol = "⌥"
     static let fallbackLabel = "Control–Shift–D"
-    static let handsFreeLabel = "Control+Command"
+    static let handsFreeLabel = "Right Option + Command"
     static let keyCode = UInt32(kVK_ANSI_D)
     static let modifiers = UInt32(controlKey | shiftKey)
     /// Right Option's key code and its device-specific flag (NX_DEVICERALTKEYMASK).
@@ -23,13 +23,14 @@ enum DictationShortcut {
 /// cancelling Escape, so there is nothing to race with and no stray characters.
 ///
 /// - Hold Right Option: push-to-talk; release finishes. A quick tap or Option+key discards the provisional recording.
-/// - Tap Control+Command together (and release, with no other key): toggles hands-free. ⌃⌘+key shortcuts are untouched.
-/// - Right Option or Control+Command during hands-free finishes it.
+/// - Right Option + Command together (either order), released with no other key: hands-free. ⌥⌘ shortcuts are untouched.
+/// - During hands-free, Right Option (alone or with Command) finishes.
 struct DictationKeyGesture {
     enum Input: Equatable {
-        case trigger(down: Bool, otherModifiers: Bool)
-        /// A Control or Command edge: whether both are now down, and whether any other modifier is down.
-        case chordKeys(both: Bool, extra: Bool)
+        /// Right Option edge. `command`: Command is down; `otherModifiers`: Shift, Control, Fn or Left Option is down.
+        case trigger(down: Bool, otherModifiers: Bool, command: Bool = false)
+        /// Command edge, with whether Shift, Control, Fn or Left Option is down.
+        case command(down: Bool, otherModifiers: Bool = false)
         case otherKey, otherModifier
         case escape(down: Bool, otherModifiers: Bool = false)
     }
@@ -48,19 +49,18 @@ struct DictationKeyGesture {
         let began: TimeInterval
         var startedSession: Bool
         var chord: Bool
+        /// Command joined this press: becomes hands-free if released with no other key.
+        var handsFreeArmed = false
     }
     private var press: Press?
-    private var chordArmed = false
-    private var chordSpoiled = false
     private var consumedEscape = false
 
     mutating func handle(_ input: Input, at time: TimeInterval, isActive: Bool) -> Result {
         switch input {
-        case let .trigger(down, otherModifiers):
+        case let .trigger(down, otherModifiers, command):
             if down {
-                spoilChord()
                 guard press == nil else { return Result() }
-                if otherModifiers || chordArmed {
+                if otherModifiers {
                     press = Press(began: time, startedSession: false, chord: true)
                     return Result()
                 }
@@ -68,43 +68,41 @@ struct DictationKeyGesture {
                     press = Press(began: time, startedSession: false, chord: false)
                     return Result(action: .stop)
                 }
-                press = Press(began: time, startedSession: true, chord: false)
+                press = Press(began: time, startedSession: true, chord: false, handsFreeArmed: command)
                 return Result(action: .start)
             }
             guard let current = press else { return Result() }
             press = nil
             guard !current.chord, current.startedSession, isActive else { return Result() }
+            if current.handsFreeArmed { return Result(handsFree: true) }
             return Result(action: time - current.began >= Self.holdThreshold ? .stop : .discard)
-        case let .chordKeys(both, extra):
-            if both {
-                if !chordArmed { chordArmed = true; chordSpoiled = false }
-                if extra { chordSpoiled = true }
-                return discardProvisional()
+        case let .command(down, otherModifiers):
+            guard let current = press, !current.chord, current.startedSession else { return Result() }
+            if otherModifiers { return discardProvisional() }
+            if down {
+                press!.handsFreeArmed = true
+                return Result()
             }
-            guard chordArmed else { return discardProvisional() }
-            chordArmed = false
-            guard !chordSpoiled, press == nil else { return Result() }
-            return isActive ? Result(action: .stop) : Result(action: .start, handsFree: true)
+            guard current.handsFreeArmed, isActive else { return Result() }
+            // Command released first: hands-free now; the later Right Option release does nothing.
+            press!.startedSession = false
+            return Result(handsFree: true)
         case .otherKey, .otherModifier:
-            spoilChord()
             return discardProvisional()
         case let .escape(down, otherModifiers):
-            spoilChord()
             if !down {
                 defer { consumedEscape = false }
                 return Result(consume: consumedEscape)
             }
             if consumedEscape { return Result(consume: true) }
-            guard isActive && !otherModifiers else { return Result() }
+            guard isActive && !otherModifiers else { return discardProvisional() }
             consumedEscape = true
             press?.startedSession = false
             return Result(action: .cancel, consume: true)
         }
     }
 
-    private mutating func spoilChord() { if chordArmed { chordSpoiled = true } }
-
-    /// Another key during a Right Option hold means Option+key, not dictation.
+    /// Another key during a Right Option hold means Option+key or an ⌥⌘ shortcut, not dictation.
     private mutating func discardProvisional() -> Result {
         guard let current = press, !current.chord else { return Result() }
         press!.chord = true
@@ -114,10 +112,10 @@ struct DictationKeyGesture {
     /// After the event tap was disabled, a key release may have been missed. A held push-to-talk recording whose key
     /// is no longer down should stop as if released; hands-free recordings and still-held keys are unaffected.
     mutating func recoverMissedRelease(triggerHeld: Bool, isActive: Bool) -> Action? {
-        chordArmed = false
         guard let current = press, !triggerHeld else { return nil }
         press = nil
-        return current.startedSession && isActive && !current.chord ? .stop : nil
+        guard current.startedSession, isActive, !current.chord else { return nil }
+        return current.handsFreeArmed ? nil : .stop
     }
 
     mutating func reset() {
@@ -284,18 +282,17 @@ final class DictationKeyMonitor {
         let input: DictationKeyGesture.Input
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         let flags = event.flags
-        let others = !flags.intersection([.maskShift, .maskControl, .maskCommand, .maskSecondaryFn]).isEmpty
+        let others = !flags.intersection([.maskShift, .maskControl, .maskSecondaryFn]).isEmpty
             || flags.rawValue & DictationShortcut.leftOptionDeviceFlag != 0
         if type == .flagsChanged && keyCode == DictationShortcut.triggerKeyCode {
-            input = .trigger(down: Self.triggerHeld(flags), otherModifiers: others)
-        } else if type == .flagsChanged && [54, 55, 59, 62].contains(keyCode) {
-            // Command (54 right, 55 left) or Control (59 left, 62 right).
-            input = .chordKeys(both: flags.contains(.maskControl) && flags.contains(.maskCommand),
-                               extra: !flags.intersection([.maskShift, .maskAlternate, .maskSecondaryFn]).isEmpty)
+            input = .trigger(down: Self.triggerHeld(flags), otherModifiers: others, command: flags.contains(.maskCommand))
+        } else if type == .flagsChanged && (keyCode == 54 || keyCode == 55) {
+            // Right (54) or left (55) Command.
+            input = .command(down: flags.contains(.maskCommand), otherModifiers: others)
         } else if type == .flagsChanged {
             input = .otherModifier
         } else if keyCode == 53 {
-            input = .escape(down: type == .keyDown, otherModifiers: others || flags.contains(.maskAlternate))
+            input = .escape(down: type == .keyDown, otherModifiers: others || flags.contains(.maskAlternate) || flags.contains(.maskCommand))
         } else if type == .keyDown {
             input = .otherKey
         } else {

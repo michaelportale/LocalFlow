@@ -327,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let instruction = column([
             label("Hold to speak.", size: 18, weight: .semibold),
             label("Release to insert into your text box.", size: 13, color: .secondaryLabelColor),
-            label("Hands-free: tap Control+Command · Right Option or ⌃⌘ finishes · Esc cancels", size: 11, color: .secondaryLabelColor)
+            label("Hands-free: Right Option + Command · tap Right Option to finish · Esc cancels", size: 11, color: .secondaryLabelColor)
         ], spacing: 6)
         let shortcut = NSStackView(views: [keycap, instruction])
         shortcut.spacing = 16
@@ -487,7 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             setupRow("Local speech model", detail: "The selected recognizer's model on this Mac.", state: modelState, button: modelButton),
             setupRow("Microphone", detail: "Records only when you start dictation.", state: micState, button: micButton),
             setupRow("Insert into your apps", detail: "Accessibility enables insertion and the Right Option shortcut.", state: accessState, button: accessButton),
-            setupRow("Right Option key", detail: "Hold to talk. Tap Control+Command together for hands-free; Right Option or ⌃⌘ finishes. The Globe key stays yours for emoji.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
+            setupRow("Right Option key", detail: "Hold to talk. Press Right Option + Command together for hands-free; tap Right Option to finish. The Globe key stays yours for emoji.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
             cleanupToggleRow(),
             archiveRow(),
             button("Refresh setup", #selector(refreshSetup)),
@@ -779,7 +779,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let phase = dictation.session.phase
         let targetLabel = isPreview ? "Preview" : insertion.targetName
         // Hands-free recordings say how to finish, since no key is being held.
-        let detail = handsFree && phase == .recording ? [targetLabel, "⌥ or ⌃⌘ to finish"].compactMap { $0 }.joined(separator: " · ") : targetLabel
+        let detail = handsFree && phase == .recording ? [targetLabel, "tap ⌥ to finish"].compactMap { $0 }.joined(separator: " · ") : targetLabel
         microphoneIndicator.update(isOn: dictation.microphoneIsOn, phase: phase, target: detail)
         if phase == .idle && previousPhase != .idle {
             keys.reset()
