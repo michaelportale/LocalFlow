@@ -59,7 +59,8 @@ actor ParakeetEngine {
 
     /// Prepares acoustic boosting for these vocabulary terms, or turns it off for an empty list. Offline only.
     func setBoostTerms(_ terms: [String]) async {
-        guard terms != boostTerms || (booster == nil && !terms.isEmpty) else { return }
+        // The same list while a load is in flight (actor reentrancy) must not start a second load.
+        guard terms != boostTerms else { return }
         boostTerms = terms
         boostWords = Set(terms.flatMap { $0.lowercased().split(separator: " ").map(String.init) })
         booster = nil
@@ -110,11 +111,16 @@ actor ParakeetEngine {
         // Parakeet expects at least one second of audio; pad short taps with silence.
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let asrStart = ContinuousClock.now
         let result = try await manager.transcribe(padded, decoderState: &state)
+        timingLog.log("asr_ms=\(TranscriptFinisher.milliseconds(asrStart.duration(to: .now)), privacy: .public) booster=\(self.booster != nil, privacy: .public)")
         // Very long recordings skip boosting so finishing stays well inside the 8 s deadline.
         guard let booster, padded.count <= 90 * 16_000, let timings = result.tokenTimings, !timings.isEmpty else { return result.text }
         let started = ContinuousClock.now
-        guard let rescored = await booster.rescore(text: result.text, tokenTimings: timings, audioSamples: padded), rescored.wasModified else { return result.text }
+        guard let rescored = await booster.rescore(text: result.text, tokenTimings: timings, audioSamples: padded), rescored.wasModified else {
+            timingLog.log("boost_ms=\(TranscriptFinisher.milliseconds(started.duration(to: .now)), privacy: .public) proposed=0 accepted=0")
+            return result.text
+        }
         // The rescorer proposes; BoostGuard keeps only replacements that cannot rewrite ordinary words.
         let accepted = rescored.replacements.filter(\.shouldReplace).compactMap { r -> (original: String, replacement: String)? in
             guard let replacement = r.replacementWord, BoostGuard.accept(original: r.originalWord, replacement: replacement, vocabularyWords: boostWords) else { return nil }

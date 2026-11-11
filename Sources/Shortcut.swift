@@ -1,5 +1,9 @@
 import Carbon
 import ApplicationServices
+import os
+
+/// Session lifecycle and status messages (never transcript text): starts, stops, cancels with their cause, failures, delivery.
+let eventLog = Logger(subsystem: "local.michael.LocalFlow", category: "events")
 
 enum DictationShortcut {
     static let label = "Fn / Globe"
@@ -84,6 +88,15 @@ struct DictationKeyGesture {
         guard let press, !press.chord else { return Result() }
         self.press?.chord = true
         return Result(action: press.startedSession ? .cancel : nil, replayFnDown: true)
+    }
+
+    /// After the event tap was disabled, a Fn release may have been missed. A held push-to-talk recording whose key
+    /// is no longer down should stop as if released; hands-free recordings and still-held keys are unaffected.
+    mutating func recoverMissedRelease(fnHeld: Bool, isActive: Bool) -> Action? {
+        guard let current = press, !fnHeld else { return nil }
+        press = nil
+        consumedSpace = false
+        return current.startedSession && isActive && !current.chord ? .stop : nil
     }
 
     mutating func reset() {
@@ -171,7 +184,10 @@ final class DictationKeyMonitor {
             }
         }
         let result = gesture.handle(input, at: time, isActive: projectedActive)
-        if let action = result.action { enqueue(action) }
+        if let action = result.action {
+            if action == .cancel { eventLog.log("shortcut cancel from \(String(describing: input), privacy: .public)") }
+            enqueue(action)
+        }
         if result.handsFree { DispatchQueue.main.async { [weak self] in self?.onHandsFree?() } }
         return result
     }
@@ -220,7 +236,19 @@ final class DictationKeyMonitor {
     }
 
     private func receive(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout, let tap {
+            // macOS disables a tap whose callback was slow once. Turn it back on rather than losing Fn until relaunch,
+            // and settle a Fn release that may have been missed while it was off.
+            CGEvent.tapEnable(tap: tap, enable: true)
+            let fnHeld = CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn)
+            pendingFnDown = nil
+            eventLog.error("Fn listener timed out; re-enabled=\(CGEvent.tapIsEnabled(tap: tap), privacy: .public) fnHeld=\(fnHeld, privacy: .public)")
+            if let action = gesture.recoverMissedRelease(fnHeld: fnHeld, isActive: isActive()) { enqueue(action) }
+            setAvailable(CGEvent.tapIsEnabled(tap: tap))
+            return Unmanaged.passUnretained(event)
+        }
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            eventLog.error("Fn listener disabled by \(type == .tapDisabledByUserInput ? "user input (secure input)" : "timeout", privacy: .public)")
             let wasActive = isActive()
             reset()
             gesture = DictationKeyGesture()

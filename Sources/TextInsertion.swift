@@ -1,5 +1,8 @@
 import AppKit
 import ApplicationServices
+import os
+
+private let insertionLog = Logger(subsystem: "local.michael.LocalFlow", category: "events")
 
 struct AccessibilityReadBatch {
     private let copyAttribute: (AXUIElement, CFString, UnsafeMutablePointer<CFTypeRef?>) -> AXError
@@ -236,6 +239,25 @@ final class TextInsertion {
         targetName = app.localizedName ?? "the focused app"
         targetCenter = center(of: field)
         captureMessage = "Ready to insert into \(targetName!)."
+        return true
+    }
+
+    /// At finish, follow the field the user is in now (as Wispr does): if a different editable, unprotected field is
+    /// focused, it becomes the destination and is revalidated before pasting like any capture. Otherwise the
+    /// original destination stays. Returns true when the destination changed.
+    @discardableResult
+    func retargetToFocusedField() -> Bool {
+        guard !busy, let pid = targetPID, let field = targetField else { return false }
+        if frontmostApplication()?.processIdentifier == pid {
+            reads.reset()
+            if let current = focusedField(pid), CFEqual(current, field) { return false }
+        }
+        let saved = (targetPID, targetField, selection, targetName, targetCenter, captureMessage)
+        guard capture() else {
+            (targetPID, targetField, selection, targetName, targetCenter, captureMessage) = saved
+            return false
+        }
+        insertionLog.log("destination moved to the field focused at finish: \(self.targetName ?? "unknown", privacy: .public)")
         return true
     }
 

@@ -109,12 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         keys.isActive = { [weak self] in self?.dictation.session.phase != .idle }
         keys.onStart = { [weak self] in self?.startDictation(preview: false) }
-        keys.onStop = { [weak self] in self?.dictation.stop() }
-        keys.onCancel = { [weak self] in self?.cancel() }
+        keys.onStop = { [weak self] in self?.finishDictation() }
+        keys.onCancel = { [weak self] in self?.keys.reset(); self?.dictation.cancel(reason: "shortcut (Escape, Fn chord, or listener reset)") }
         keys.onHandsFree = { [weak self] in self?.handsFree = true; self?.refresh() }
         keys.onAvailabilityChange = { [weak self] available in
             guard let self else { return }
-            if !available && self.dictation.session.phase != .idle { self.cancel() }
+            eventLog.log("Fn listener available=\(available, privacy: .public)")
+            if !available && self.dictation.session.phase != .idle { self.keys.reset(); self.dictation.cancel(reason: "Fn listener unavailable") }
             self.refresh()
         }
         _ = keys.start()
@@ -852,8 +853,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return text
     }
 
+    /// Finishing follows the field you are in now, then hands off to recognition.
+    private func finishDictation() {
+        if dictation.session.phase == .recording && !isPreview { insertion.retargetToFocusedField() }
+        dictation.stop()
+    }
+
     @objc func toggle() {
-        if dictation.session.phase == .recording { dictation.stop(); return }
+        if dictation.session.phase == .recording { finishDictation(); return }
         startDictation(preview: false)
         // The menu item and Control–Shift–D are toggles, so the recording is hands-free.
         if dictation.session.phase != .idle { handsFree = true; refresh() }
@@ -873,6 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func notify(_ message: String) {
+        eventLog.log("status: \(message, privacy: .public)")
         lastResultMessage = message
         dictation.show(message)
         microphoneIndicator.showFeedback(message, target: isPreview ? "Preview" : insertion.targetName)
@@ -894,7 +902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    @objc private func cancel() { keys.reset(); dictation.cancel() }
+    @objc private func cancel() { keys.reset(); dictation.cancel(reason: "Cancel button or window closed") }
     @objc private func refreshSetup() { _ = keys.start(); dictation.refreshStatus(); refresh() }
 
     @objc private func copyTranscript() {

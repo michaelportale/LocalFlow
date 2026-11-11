@@ -20,7 +20,7 @@ final class Dictation {
     func downloadModel() {}
     func start() { startCount += 1; _ = session.start(); onChange?() }
     func stop() { _ = session.stop(); onChange?() }
-    func cancel() { session.cancel(); onChange?() }
+    func cancel(reason: String = "") { session.cancel(); onChange?() }
     func suspend() { cancel() }
     func resume() { refreshStatus() }
     func vocabularyDidChange() {}

@@ -143,6 +143,18 @@ enum ShortcutChecks {
         result = gesture.handle(.space(down: true), at: 41, isActive: true)
         check(!result.consume, "Space without Fn is never swallowed")
 
+        // When macOS briefly disables the listener, a missed Fn release must not leave push-to-talk recording.
+        gesture = DictationKeyGesture()
+        _ = gesture.handle(.fn(down: true, otherModifiers: false), at: 50, isActive: false)
+        check(gesture.recoverMissedRelease(fnHeld: true, isActive: true) == nil, "a still-held Fn keeps recording after the listener is re-enabled")
+        check(gesture.recoverMissedRelease(fnHeld: false, isActive: true) == .stop, "a Fn released while the listener was off stops push-to-talk")
+        check(gesture.recoverMissedRelease(fnHeld: false, isActive: true) == nil, "recovery happens once")
+        result = gesture.handle(.fn(down: true, otherModifiers: false), at: 51, isActive: false)
+        check(result.action == .start, "Fn works normally after recovery")
+        _ = gesture.handle(.space(down: true), at: 51.05, isActive: true)
+        check(gesture.recoverMissedRelease(fnHeld: false, isActive: true) == nil, "a hands-free recording is not stopped by recovery")
+        check(gesture.handle(.space(down: false), at: 52, isActive: true).consume == false, "recovery clears a pending swallowed space")
+
         let monitor = DictationKeyMonitor()
         var active = false
         var delivered: [String] = []

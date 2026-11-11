@@ -127,6 +127,7 @@ final class Dictation {
         }
         guard let id = session.start() else { return }
         let parakeet = usesParakeet
+        eventLog.log("start backend=\(parakeet ? "parakeet" : "apple", privacy: .public)")
         show("Preparing local speech engine…")
         worker = Task {
             do {
@@ -241,6 +242,7 @@ final class Dictation {
 
     func stop() {
         guard let id = session.stop() else { return }
+        eventLog.log("stop")
         let released = ContinuousClock.now
         releasedAt = released
         let analyzer = self.analyzer, buffered = samples, archived = archiveSamples
@@ -297,7 +299,8 @@ final class Dictation {
         }
     }
 
-    func cancel() {
+    func cancel(reason: String = "cancel") {
+        if session.phase != .idle { eventLog.log("cancel reason=\(reason, privacy: .public) phase=\(String(describing: self.session.phase), privacy: .public)") }
         session.cancel()
         cleanUp()
         show("Cancelled. Nothing was inserted. Any text remains here until your next recording.")
@@ -305,7 +308,7 @@ final class Dictation {
 
     func suspend() {
         isSuspended = true
-        cancel()
+        cancel(reason: "sleep or lock")
         preparation.discard()
     }
 
@@ -352,6 +355,7 @@ final class Dictation {
 
     private func fail(_ id: UUID, _ text: String) {
         guard session.id == id else { return }
+        eventLog.error("fail: \(text, privacy: .public)")
         session.fail(id: id)
         cleanUp()
         show(text)
