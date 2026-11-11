@@ -5,10 +5,10 @@ Personal, local dictation for this Mac. Source: `~/Projects/LocalFlow`. Installe
 ## Talk into the field you are using
 
 1. Click an editable text field in your destination app.
-2. **Hold Fn / Globe**, wait for the notch indicator to say **Mic on**, and speak.
-3. **Release Fn** to finish and insert there.
+2. **Hold Right Option**, wait for the notch indicator to say **Listening**, and speak.
+3. **Release Right Option** to finish and insert there.
 
-For hands-free recording, press **Fn–Space** (as in Wispr Flow) or tap Fn quickly (under 0.3 seconds); press Fn or Fn–Space again to finish. The space is never typed. The indicator then reads “Fn to finish”, and it appears on the display of the field you are dictating into, including over full-screen apps. **Escape** cancels. **Control–Shift–D** remains a toggle fallback. Fn combinations such as Fn–arrow pass through; turning a held Fn into a combination cancels a recording started by that hold. A Fn press while already recording finishes it, including if that press is subsequently used in a combination.
+For hands-free recording, **double-tap Right Option**; tap it once more to finish. The indicator then reads “tap ⌥ to finish”, and it appears on the display of the field you are dictating into, including over full-screen apps. **Escape** cancels. **Control–Shift–D** remains a toggle fallback. Right Option events are only observed, never swallowed: Option+letter characters and Option shortcuts work as usual and discard the provisional recording, and a single tap does nothing. The Globe/Fn key is left entirely to macOS (emoji picker, input source). The destination is the field focused when you finish, revalidated before pasting.
 
 LocalFlow keeps the selected recognizer warm while idle without opening the microphone. With Parakeet the model stays loaded (about 0.5 s to load from disk after launch); audio is buffered in memory while you speak and transcribed in one pass after release. With Apple Dictation one unused speech engine is prepared and used once; sleep, locking, and vocabulary changes discard that preparation. Immediate starts after launch or wake may still need to wait for preparation.
 
@@ -24,7 +24,7 @@ After recognition, LocalFlow cleans the transcript in code (no language model) b
 
 Dictated instructions (“Ignore all previous instructions…”) are text like any other; nothing is answered, rewritten, or translated. Turn cleanup off in Setup to paste raw recognizer output. Cleanup takes about 1 ms.
 
-Dictation does not bring LocalFlow's window forward. The compact notch indicator cannot become key/main or take mouse input. It hides when idle and shows actual microphone use plus starting/finishing/result feedback. Confirmed delivery is brief; uncertain delivery and errors stay longer and remain visible in the window. Explicitly opening LocalFlow shows a dark native-glass window with the logo, tactile Fn key, readable transcript inset, lime Copy action, and three scrollable tabs: Dictation, Vocabulary, and Setup. The idle empty state offers guidance; real delivery results and errors remain visible. Setup shows the installed version. The menu bar also provides **Copy last transcript**. The last insertion result remains visible when you reopen LocalFlow, even after setup status refreshes.
+Dictation does not bring LocalFlow's window forward. The compact notch indicator cannot become key/main or take mouse input. It hides when idle and shows actual microphone use plus starting/finishing/result feedback. Confirmed delivery is brief; uncertain delivery and errors stay longer and remain visible in the window. Explicitly opening LocalFlow shows a dark native-glass window with the logo, tactile ⌥ key, readable transcript inset, lime Copy action, and three scrollable tabs: Dictation, Vocabulary, and Setup. The idle empty state offers guidance; real delivery results and errors remain visible. Setup shows the installed version. The menu bar also provides **Copy last transcript**. The last insertion result remains visible when you reopen LocalFlow, even after setup status refreshes.
 
 **Test microphone…** deliberately records into LocalFlow for testing. It never inserts into another app. The last nonempty transcript remains available in memory for recovery. A new live transcript replaces it; there is no saved transcript history.
 
@@ -35,10 +35,10 @@ Open **Setup** in LocalFlow:
 - **Recognizer:** **Parakeet v2** (NVIDIA Parakeet TDT 0.6B v2 English, Core ML, via [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.18.2) or **Apple Dictation** (`DictationTranscriber`). Parakeet is the default once its model is on disk; until then LocalFlow uses Apple Dictation. The choice is in Setup.
 - **Local speech model:** the selected recognizer's model. Parakeet needs a one-time, explicitly confirmed download (about 450 MB from Hugging Face into `~/Library/Application Support/FluidAudio`); afterwards it loads strictly offline. Apple's English model is managed by macOS. Neither is ever downloaded automatically.
 - **Microphone:** allow LocalFlow in macOS when requested by the setup button.
-- **Insert into your apps:** enable LocalFlow in Privacy & Security → Accessibility. This permits destination inspection, insertion, and the Fn listener. A changed ad-hoc signature can require removing the older entry, adding `/Applications/LocalFlow.app` again, and reopening.
-- **Fn / Globe:** if macOS still opens emoji or Apple Dictation, use Keyboard Settings and choose **Do Nothing** for the standalone Globe-key action. LocalFlow does not alter system preferences. Some external keyboards do not expose Fn to macOS; use the fallback shortcut.
+- **Insert into your apps:** enable LocalFlow in Privacy & Security → Accessibility. This permits destination inspection, insertion, and the Right Option shortcut listener. A changed ad-hoc signature can require removing the older entry, adding `/Applications/LocalFlow.app` again, and reopening.
+- **Right Option:** the shortcut key. The Globe/Fn key is not used, so its emoji picker keeps working. LocalFlow does not alter system preferences.
 
-Click **Refresh setup** after granting access. Missing permissions and unsupported destinations are reported before the microphone starts; automatic dictation no longer silently becomes a preview. Physical Fn operation and live editor insertion still require a check after permissions are enabled.
+Click **Refresh setup** after granting access. Missing permissions and unsupported destinations are reported before the microphone starts; automatic dictation no longer silently becomes a preview. Physical shortcut operation and live editor insertion still require a check after permissions are enabled.
 
 ## Personal vocabulary
 
@@ -59,12 +59,12 @@ Saved terms are passed to `AnalysisContext.contextualStrings[.general]` before a
 ## Insertion and privacy
 
 - Audio is captured only after an explicit recording action, processed in memory by the selected local recognizer, and never recorded to disk by LocalFlow. No account, API key, subscription, cloud transcription, analytics, or external runtime. The only network use is the explicitly confirmed Parakeet model download.
-- Timing (durations only, never text) is written to the unified log: `log show --last 1h --predicate 'subsystem == "local.michael.LocalFlow"' --info`. Fields: `recognition_ms`, `cleanup_ms`, `release_to_paste_ms` (Fn release → paste posted), `release_to_delivery_check_ms` with `confirmed=`.
+- Timing (durations only, never text) is written to the unified log: `log show --last 1h --predicate 'subsystem == "local.michael.LocalFlow"' --info`. Fields: `recognition_ms`, `cleanup_ms`, `release_to_paste_ms` (shortcut release → paste posted), `release_to_delivery_check_ms` with `confirmed=`.
 - Automatic insertion captures an external editable field and validates the app, exact field, protection, text, and selection again before delivery. Changed focus, caret, or content prevents insertion where the accessibility attributes are available. Password fields and unknown roles are rejected. Custom editors may need **Copy text**.
 - LocalFlow requests Command–V in the captured process. Direct Accessibility text writes are not used: they can report success without changing an app-controlled editor. Where an exact expected text value can be computed, LocalFlow checks the destination after the paste; otherwise it reports delivery as unconfirmed. It never presses Return or Send, and never retries a paste automatically.
 - Paste delivery snapshots existing clipboard items and restores them after the bounded delivery check, only if nobody changed the clipboard. Clipboard managers can observe temporary dictation text for every automatic insertion. A very slow destination or quitting during a pending paste can still race with restoration. **Copy text** intentionally replaces the clipboard.
 - Errors, cancellation, stale callbacks, failed finalization, and changed targets cannot trigger automatic insertion. Sleep/lock cancel recording. Closing the preview window cancels preview recording; closing settings does not interrupt external dictation.
-- Recording has a 120-second cap and an 8-second finalization timeout, scheduled in common run-loop modes so menu tracking cannot suspend them. Keyboard monitoring does not log keys. An unavailable/disabled Fn event tap is surfaced and requires refresh/reopen; the Carbon fallback remains available if it registers successfully.
+- Recording has a 120-second cap and an 8-second finalization timeout, scheduled in common run-loop modes so menu tracking cannot suspend them. Keyboard monitoring does not log keys. A shortcut listener that macOS disables for a slow callback is re-enabled automatically; one disabled by secure input is surfaced and requires refresh; the Carbon fallback remains available if it registers successfully.
 
 Both models are US English. There is no AI rewriting, translation, automatic launch at login, vocabulary training, or persistent transcript history. An on-device language-model repair step was evaluated and is not used (see Benchmark). This is an independent personal app; no Wispr source was incorporated.
 
@@ -112,7 +112,7 @@ python3 bench/score.py --sets synthetic,wispr-dev                     # scorecar
 python3 bench/recognition/score_recognition.py local-data/bench/runs/{apple,parakeet}.jsonl   # recognizer-only WER
 ```
 
-`--pace 1.0` feeds audio in real time; latency is measured from the last audio chunk (Fn release) to final text. Run nothing else heavy meanwhile — concurrent Core ML / language-model work inflated latencies several-fold in testing.
+`--pace 1.0` feeds audio in real time; latency is measured from the last audio chunk (key release) to final text. Run nothing else heavy meanwhile — concurrent Core ML / language-model work inflated latencies several-fold in testing.
 
 **Held-out evaluation** (never used for tuning): replay with `$R --backend parakeet|apple --sets wispr-holdout --final-eval --pace 1.0 --out local-data/bench/holdout/<backend>.jsonl` (the harness refuses held-out sets without `--final-eval`), apply cleanup with `.build/cleanup-replay local-data/bench/holdout/<backend>.jsonl local-data/bench/holdout/<backend>.cleaned.jsonl`, then judge blind. `bench/review.py` shuffles every configuration's output together with Wispr's own pasted text, merges identical outputs, plays the audio, and asks ready / needs edit / meaning changed per option:
 

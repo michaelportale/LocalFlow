@@ -116,7 +116,7 @@ final class TextInsertion {
     /// Center of the captured field in Cocoa screen coordinates, used to show status on that display.
     private(set) var targetCenter: NSPoint?
     private(set) var captureMessage = "Focus an editable text field in another app before dictating."
-    static let localFlowInFront = "LocalFlow’s window is in front. Click the text field you want, then press Fn again."
+    static let localFlowInFront = "LocalFlow’s window is in front. Click the text field you want, then press Right Option again."
     var onDelivery: ((String) -> Void)?
     /// Opt-in: after a confirmed insertion, watch only the inserted span for the user's fixes.
     var observeEdits: () -> Bool = { false }

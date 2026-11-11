@@ -39,7 +39,7 @@ struct IndicatorFeedback {
             return Self(title: target.map { "Inserted into \($0)" } ?? "Inserted", detail: "Mic off", duration: 1.2, kind: .success)
         case "Copied. Paste your words wherever you want.":
             return Self(title: "Copied", detail: "Mic off", duration: 1.2, kind: .success)
-        case "Preview ready. Copy it, or use Fn from another app to insert directly.":
+        case "Preview ready. Copy it, or use Right Option from another app to insert directly.":
             return Self(title: "Preview ready", detail: "Mic off · Text stays in LocalFlow", duration: 1.2, kind: .success)
         case "Pasting into the original text field…":
             return Self(title: "Pasting", detail: target.map { "Mic off · \($0)" } ?? "Mic off", kind: .pending)
@@ -57,7 +57,7 @@ struct IndicatorFeedback {
              "Clipboard could not be preserved. Nothing inserted; use Copy text.",
              "Could not prepare paste. Use Copy text.", "Could not stage paste. Use Copy text.":
             return Self(title: "Couldn’t insert", detail: "Mic off · Copy text in LocalFlow")
-        case "LocalFlow’s window is in front. Click the text field you want, then press Fn again.":
+        case "LocalFlow’s window is in front. Click the text field you want, then press Right Option again.":
             return Self(title: "Click your text field first", detail: "LocalFlow was in front · Mic stayed off", kind: .notice)
         case "Focus an editable text field in another app before dictating.",
              "No editable text field is focused. Click where you want to type, then try again.":

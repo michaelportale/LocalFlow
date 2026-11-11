@@ -46,6 +46,6 @@ Run from the project root. Select checks based on the behavior changed.
 | Four-configuration benchmark | see README → Benchmark |
 | Compile and sign the local bundle | `bash build.sh` |
 
-- See the README for native window, microphone, and speech model checks. State which live behaviors you actually exercised, especially physical Fn and insertion into another app.
+- See the README for native window, microphone, and speech model checks. State which live behaviors you actually exercised, especially the physical Right Option shortcut and insertion into another app.
 - `build.sh` writes `dist/LocalFlow.app`. The installed app is `/Applications/LocalFlow.app`. Treat installation and relaunch as separate actions. Check permissions in the installed app if its signature changes.
 - Keep build outputs, backups, machine-specific logs, and personal dictation data out of Git. Preserve existing work and take a scoped backup before risky installed-app replacements.

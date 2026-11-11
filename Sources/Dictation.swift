@@ -110,7 +110,7 @@ final class Dictation {
                 modelIsReady = await AssetInventory.status(forModules: [transcriber]) == .installed
                 modelStatusMessage = modelIsReady ? "Ready" : "Installation incomplete — try again"
                 if modelIsReady && !isSuspended { preparation.warm() }
-                show(modelIsReady ? "Local model ready. Hold Fn in a text field to dictate." : "Model installation did not finish. Try Download model again.")
+                show(modelIsReady ? "Local model ready. Hold Right Option in a text field to dictate." : "Model installation did not finish. Try Download model again.")
             } catch {
                 modelStatusMessage = "Download failed: \(error.localizedDescription)"
                 show(modelStatusMessage)
@@ -339,7 +339,7 @@ final class Dictation {
             defer { setupInProgress = false; refreshStatus() }
             do {
                 try await ParakeetEngine.download()
-                show(ParakeetEngine.isInstalled ? "Parakeet ready. Hold Fn in a text field to dictate." : "Parakeet download did not finish. Try again.")
+                show(ParakeetEngine.isInstalled ? "Parakeet ready. Hold Right Option in a text field to dictate." : "Parakeet download did not finish. Try again.")
             } catch {
                 modelStatusMessage = "Download failed: \(error.localizedDescription)"
                 show(modelStatusMessage)

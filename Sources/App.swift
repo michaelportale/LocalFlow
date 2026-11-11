@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var previousPhase: DictationSession.Phase = .idle
     private var isPreview = false
     private var handsFree = false
+    private var quietIdle = false
     private var recoveredText = ""
     private var lastDelivery: DeliveredTranscript?
     private var cleanupConfig = TranscriptCleanup()
@@ -55,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sections: [NSView] = []
     private var tabs: NSSegmentedControl!
     private let readiness = NSTextField(labelWithString: "Checking setup…")
-    private let destination = NSTextField(labelWithString: "Click a text field in any app, then hold Fn.")
+    private let destination = NSTextField(labelWithString: "Click a text field in any app, then hold Right Option.")
     private let emptyTranscript = NSTextField(wrappingLabelWithString: "Your last transcript will appear here.")
     private let vocabularyEditor = NSTextView()
     private let vocabularyStatus = NSTextField(wrappingLabelWithString: "")
@@ -91,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dictation.onComplete = { [weak self] delivered in
             guard let self else { return }
             self.lastDelivery = delivered
-            let result = self.isPreview ? "Preview ready. Copy it, or use Fn from another app to insert directly." : self.insertion.insert(delivered.text)
+            let result = self.isPreview ? "Preview ready. Copy it, or use Right Option from another app to insert directly." : self.insertion.insert(delivered.text)
             var pasteMs: Double?
             if let released = self.dictation.releasedAt {
                 pasteMs = TranscriptFinisher.milliseconds(released.duration(to: .now))
@@ -110,12 +111,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keys.isActive = { [weak self] in self?.dictation.session.phase != .idle }
         keys.onStart = { [weak self] in self?.startDictation(preview: false) }
         keys.onStop = { [weak self] in self?.finishDictation() }
-        keys.onCancel = { [weak self] in self?.keys.reset(); self?.dictation.cancel(reason: "shortcut (Escape, Fn chord, or listener reset)") }
+        keys.onCancel = { [weak self] in self?.keys.reset(); self?.dictation.cancel(reason: "shortcut (Escape or listener reset)") }
+        keys.onDiscard = { [weak self] in
+            // A single Right Option tap or an Option+key character: end the provisional recording without any message.
+            guard let self else { return }
+            self.quietIdle = true
+            self.keys.reset()
+            self.dictation.cancel(reason: "provisional (single tap or Option+key)")
+        }
         keys.onHandsFree = { [weak self] in self?.handsFree = true; self?.refresh() }
         keys.onAvailabilityChange = { [weak self] available in
             guard let self else { return }
-            eventLog.log("Fn listener available=\(available, privacy: .public)")
-            if !available && self.dictation.session.phase != .idle { self.keys.reset(); self.dictation.cancel(reason: "Fn listener unavailable") }
+            eventLog.log("shortcut listener available=\(available, privacy: .public)")
+            if !available && self.dictation.session.phase != .idle { self.keys.reset(); self.dictation.cancel(reason: "shortcut listener unavailable") }
             self.refresh()
         }
         _ = keys.start()
@@ -147,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 MainActor.assumeIsolated {
                     guard let self else { exit(1) }
                     print("UI visible: \(self.panel.isVisible); fallback shortcut: \(self.hotkeyStatus)")
-                    print("Fn available: \(self.keys.isAvailable); Accessibility: \(AXIsProcessTrusted()); microphone: \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+                    print("Shortcut available: \(self.keys.isAvailable); Accessibility: \(AXIsProcessTrusted()); microphone: \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
                     print("Indicator can take focus: \(self.microphoneIndicator.panel.canBecomeKey)")
                     print("No microphone capture or permission requests")
                     NSApp.terminate(nil)
@@ -169,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func buildMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.toolTip = "LocalFlow · Hold Fn to talk"
+        statusItem.button?.toolTip = "LocalFlow · Hold Right Option to talk"
         let menu = NSMenu()
         toggleItem = NSMenuItem(title: "Start dictation", action: #selector(toggle), keyEquivalent: "")
         toggleItem.target = self
@@ -311,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keycap.contentViewMargins = .zero
         keycap.widthAnchor.constraint(equalToConstant: 64).isActive = true
         keycap.heightAnchor.constraint(equalToConstant: 60).isActive = true
-        let keyLabel = label("fn", size: 26, weight: .medium)
+        let keyLabel = label("⌥", size: 26, weight: .medium)
         keyLabel.font = .monospacedSystemFont(ofSize: 26, weight: .medium)
         keyLabel.translatesAutoresizingMaskIntoConstraints = false
         keycap.addSubview(keyLabel)
@@ -319,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let instruction = column([
             label("Hold to speak.", size: 18, weight: .semibold),
             label("Release to insert into your text box.", size: 13, color: .secondaryLabelColor),
-            label("Hands-free: Fn–Space or a quick Fn tap · Fn to finish · Esc cancels", size: 11, color: .secondaryLabelColor)
+            label("Right Option · Double-tap for hands-free, tap to finish · Esc cancels", size: 11, color: .secondaryLabelColor)
         ], spacing: 6)
         let shortcut = NSStackView(views: [keycap, instruction])
         shortcut.spacing = 16
@@ -478,12 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             boostRow(),
             setupRow("Local speech model", detail: "The selected recognizer's model on this Mac.", state: modelState, button: modelButton),
             setupRow("Microphone", detail: "Records only when you start dictation.", state: micState, button: micButton),
-            setupRow("Insert into your apps", detail: "Accessibility enables insertion and Fn control.", state: accessState, button: accessButton),
-            setupRow("Fn / Globe key", detail: "If emoji or Apple Dictation opens, set “Press 🌐 key to” to Do Nothing.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
+            setupRow("Insert into your apps", detail: "Accessibility enables insertion and the Right Option shortcut.", state: accessState, button: accessButton),
+            setupRow("Right Option key", detail: "Hold to talk. Double-tap for hands-free; tap to finish. The Globe key stays yours for emoji.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
             cleanupToggleRow(),
             archiveRow(),
             button("Refresh setup", #selector(refreshSetup)),
-            label("Hands-free: Fn–Space (Fn or Fn–Space finishes). Backup shortcut: Control–Shift–D. Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
+            label("Backup shortcut: Control–Shift–D (toggles hands-free). Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
             versionLabel
         ], spacing: 18)
         sections = [scrollableSection(dictationView, name: "dictationSection"), scrollableSection(vocabularyView, name: "vocabularySection"), scrollableSection(setup, name: "setupSection")]
@@ -771,12 +779,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let phase = dictation.session.phase
         let targetLabel = isPreview ? "Preview" : insertion.targetName
         // Hands-free recordings say how to finish, since no key is being held.
-        let detail = handsFree && phase == .recording ? [targetLabel, "Fn to finish"].compactMap { $0 }.joined(separator: " · ") : targetLabel
+        let detail = handsFree && phase == .recording ? [targetLabel, "tap ⌥ to finish"].compactMap { $0 }.joined(separator: " · ") : targetLabel
         microphoneIndicator.update(isOn: dictation.microphoneIsOn, phase: phase, target: detail)
         if phase == .idle && previousPhase != .idle {
-            lastResultMessage = dictation.message
             keys.reset()
-            microphoneIndicator.showFeedback(dictation.message, target: isPreview ? "Preview" : insertion.targetName)
+            if quietIdle {
+                quietIdle = false
+            } else {
+                lastResultMessage = dictation.message
+                microphoneIndicator.showFeedback(dictation.message, target: isPreview ? "Preview" : insertion.targetName)
+            }
         }
         previousPhase = phase
         if !dictation.session.text.isEmpty { recoveredText = dictation.session.text }
@@ -817,7 +829,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.textColor = emptyReady ? .secondaryLabelColor : .labelColor
         destination.isHidden = emptyReady
         let emptyCopy = NSMutableAttributedString(string: "Your words will appear here.", attributes: [.font: NSFont.systemFont(ofSize: 16, weight: .medium), .foregroundColor: NSColor.labelColor])
-        emptyCopy.append(NSAttributedString(string: "\n\n" + (ready ? "Hold Fn in the app you’re writing in." : "Open Setup to prepare local dictation.") + "\nThis is your recovery copy.", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]))
+        emptyCopy.append(NSAttributedString(string: "\n\n" + (ready ? "Hold Right Option in the app you’re writing in." : "Open Setup to prepare local dictation.") + "\nThis is your recovery copy.", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]))
         emptyTranscript.attributedStringValue = emptyCopy
         readiness.stringValue = phase == .recording ? (dictation.microphoneIsOn ? "● Listening" : "Preparing…") : phase == .finishing ? "Finishing…" : ready ? "● Ready" : "Setup needed"
         readiness.textColor = dictation.microphoneIsOn ? .systemRed : (phase == .idle && ready ? accentColor : .secondaryLabelColor)
@@ -828,11 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         accessButton.title = access ? "Settings…" : "Enable…"
         micState.stringValue = mic ? "Allowed" : "Permission needed"
         accessState.stringValue = access ? "Allowed" : "Not allowed for this build. If LocalFlow is already switched on in Accessibility, select it, click −, then add /Applications/LocalFlow.app again."
-        keyState.stringValue = keys.isAvailable ? "Fn listener ready" : "Fn unavailable · enable Accessibility and refresh"
-        // macOS handles the Globe key's own action (emoji picker, input source, dictation) below LocalFlow's listener.
-        if (UserDefaults(suiteName: "com.apple.HIToolbox")?.object(forKey: "AppleFnUsageType") as? Int) != 0 {
-            keyState.stringValue += " · Set “Press 🌐 key to” to Do Nothing, or the emoji picker will open on every Fn tap"
-        }
+        keyState.stringValue = keys.isAvailable ? "Right Option shortcut ready" : "Shortcut unavailable · enable Accessibility and refresh"
         if hotkeyStatus != noErr { keyState.stringValue += " · backup shortcut unavailable (\(hotkeyStatus))" }
         for field in [modelState, micState, accessState, keyState] { field.textColor = .secondaryLabelColor }
         if (phase != .idle || lastResultMessage != nil) && isPreview {
@@ -840,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if (phase != .idle || lastResultMessage != nil), let target = insertion.targetName {
             destination.stringValue = "Destination · \(target)"
         } else {
-            destination.stringValue = "Click a text field in any app, then hold Fn."
+            destination.stringValue = "Click a text field in any app, then hold Right Option."
         }
     }
 
