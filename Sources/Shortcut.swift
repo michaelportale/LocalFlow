@@ -9,7 +9,7 @@ enum DictationShortcut {
     static let label = "Right Option"
     static let symbol = "⌥"
     static let fallbackLabel = "Control–Shift–D"
-    static let handsFreeLabel = "Double-tap Right Option"
+    static let handsFreeLabel = "Control+Command"
     static let keyCode = UInt32(kVK_ANSI_D)
     static let modifiers = UInt32(controlKey | shiftKey)
     /// Right Option's key code and its device-specific flag (NX_DEVICERALTKEYMASK).
@@ -19,34 +19,30 @@ enum DictationShortcut {
     static let leftOptionDeviceFlag: UInt64 = 0x20
 }
 
-/// Right Option gestures. Only modifier-key edges and Escape are interpreted; nothing typed is ever swallowed except a
+/// Shortcut gestures. Only modifier-key edges and Escape are interpreted; nothing typed is ever swallowed except a
 /// cancelling Escape, so there is nothing to race with and no stray characters.
 ///
-/// - Hold Right Option (≥ 0.3 s): push-to-talk; release finishes.
-/// - Double-tap: hands-free; the next tap finishes.
-/// - A single quick tap starts nothing visible: its provisional recording is discarded after the double-tap window.
-/// - Right Option with another key (Option+letter characters, shortcuts): the provisional recording is discarded.
+/// - Hold Right Option: push-to-talk; release finishes. A quick tap or Option+key discards the provisional recording.
+/// - Tap Control+Command together (and release, with no other key): toggles hands-free. ⌃⌘+key shortcuts are untouched.
+/// - Right Option or Control+Command during hands-free finishes it.
 struct DictationKeyGesture {
     enum Input: Equatable {
         case trigger(down: Bool, otherModifiers: Bool)
+        /// A Control or Command edge: whether both are now down, and whether any other modifier is down.
+        case chordKeys(both: Bool, extra: Bool)
         case otherKey, otherModifier
         case escape(down: Bool, otherModifiers: Bool = false)
-        /// The double-tap window for the tap with this generation has passed.
-        case tapTimeout(UInt64)
     }
-    /// `discard` ends a provisional recording silently (single tap or chord); `cancel` is a user cancellation.
+    /// `discard` ends a provisional recording silently (quick tap or Option+key); `cancel` is a user cancellation.
     enum Action { case start, stop, cancel, discard }
     struct Result {
         var action: Action? = nil
         var consume = false
-        /// The recording now continues without holding the key.
+        /// The recording now continues without holding a key.
         var handsFree = false
-        /// Ask for a `.tapTimeout` with this generation after `DictationKeyGesture.doubleTapWindow`.
-        var scheduleTapTimeout: UInt64? = nil
     }
 
     static let holdThreshold: TimeInterval = 0.3
-    static let doubleTapWindow: TimeInterval = 0.35
 
     private struct Press {
         let began: TimeInterval
@@ -54,79 +50,71 @@ struct DictationKeyGesture {
         var chord: Bool
     }
     private var press: Press?
-    /// A quick first tap whose provisional recording is waiting for a second tap.
-    private var pendingTap: UInt64?
-    private var tapGeneration: UInt64 = 0
-    private var handsFree = false
+    private var chordArmed = false
+    private var chordSpoiled = false
     private var consumedEscape = false
 
     mutating func handle(_ input: Input, at time: TimeInterval, isActive: Bool) -> Result {
         switch input {
         case let .trigger(down, otherModifiers):
             if down {
+                spoilChord()
                 guard press == nil else { return Result() }
-                if otherModifiers {
+                if otherModifiers || chordArmed {
                     press = Press(began: time, startedSession: false, chord: true)
-                    return discardPending()
+                    return Result()
                 }
                 if isActive {
                     press = Press(began: time, startedSession: false, chord: false)
-                    if pendingTap != nil {
-                        // Second tap: the provisional recording becomes hands-free.
-                        pendingTap = nil
-                        handsFree = true
-                        return Result(handsFree: true)
-                    }
-                    handsFree = false
                     return Result(action: .stop)
                 }
-                pendingTap = nil
-                handsFree = false
                 press = Press(began: time, startedSession: true, chord: false)
                 return Result(action: .start)
             }
             guard let current = press else { return Result() }
             press = nil
             guard !current.chord, current.startedSession, isActive else { return Result() }
-            if time - current.began >= Self.holdThreshold { return Result(action: .stop) }
-            tapGeneration &+= 1
-            pendingTap = tapGeneration
-            return Result(scheduleTapTimeout: tapGeneration)
-        case let .tapTimeout(generation):
-            guard pendingTap == generation else { return Result() }
-            pendingTap = nil
-            return Result(action: isActive ? .discard : nil)
-        case .otherKey, .otherModifier:
-            if press != nil, press?.chord == false {
-                let startedSession = press!.startedSession
-                press!.chord = true
-                if startedSession { return Result(action: .discard) }
+            return Result(action: time - current.began >= Self.holdThreshold ? .stop : .discard)
+        case let .chordKeys(both, extra):
+            if both {
+                if !chordArmed { chordArmed = true; chordSpoiled = false }
+                if extra { chordSpoiled = true }
+                return discardProvisional()
             }
-            return discardPending()
+            guard chordArmed else { return discardProvisional() }
+            chordArmed = false
+            guard !chordSpoiled, press == nil else { return Result() }
+            return isActive ? Result(action: .stop) : Result(action: .start, handsFree: true)
+        case .otherKey, .otherModifier:
+            spoilChord()
+            return discardProvisional()
         case let .escape(down, otherModifiers):
+            spoilChord()
             if !down {
                 defer { consumedEscape = false }
                 return Result(consume: consumedEscape)
             }
             if consumedEscape { return Result(consume: true) }
-            guard isActive && !otherModifiers else { return discardPending() }
+            guard isActive && !otherModifiers else { return Result() }
             consumedEscape = true
-            pendingTap = nil
             press?.startedSession = false
             return Result(action: .cancel, consume: true)
         }
     }
 
-    /// Typing after a single tap means it was not the start of a double-tap.
-    private mutating func discardPending() -> Result {
-        guard pendingTap != nil else { return Result() }
-        pendingTap = nil
-        return Result(action: .discard)
+    private mutating func spoilChord() { if chordArmed { chordSpoiled = true } }
+
+    /// Another key during a Right Option hold means Option+key, not dictation.
+    private mutating func discardProvisional() -> Result {
+        guard let current = press, !current.chord else { return Result() }
+        press!.chord = true
+        return current.startedSession ? Result(action: .discard) : Result()
     }
 
     /// After the event tap was disabled, a key release may have been missed. A held push-to-talk recording whose key
     /// is no longer down should stop as if released; hands-free recordings and still-held keys are unaffected.
     mutating func recoverMissedRelease(triggerHeld: Bool, isActive: Bool) -> Action? {
+        chordArmed = false
         guard let current = press, !triggerHeld else { return nil }
         press = nil
         return current.startedSession && isActive && !current.chord ? .stop : nil
@@ -135,8 +123,6 @@ struct DictationKeyGesture {
     mutating func reset() {
         // Keep the held-key edge paired, but never stop a later session on its release.
         press?.startedSession = false
-        pendingTap = nil
-        handsFree = false
     }
 }
 
@@ -145,7 +131,7 @@ final class DictationKeyMonitor {
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
     var onCancel: (() -> Void)?
-    /// A provisional recording ended without the user asking for dictation (single tap, Option+key).
+    /// A provisional recording ended without the user asking for dictation (quick tap, Option+key).
     var onDiscard: (() -> Void)?
     var onHandsFree: (() -> Void)?
     var isActive: () -> Bool = { false }
@@ -223,11 +209,6 @@ final class DictationKeyMonitor {
             enqueue(action)
         }
         if result.handsFree { DispatchQueue.main.async { [weak self] in self?.onHandsFree?() } }
-        if let generation = result.scheduleTapTimeout {
-            DispatchQueue.main.asyncAfter(deadline: .now() + DictationKeyGesture.doubleTapWindow) { [weak self] in
-                _ = self?.handle(.tapTimeout(generation), at: ProcessInfo.processInfo.systemUptime)
-            }
-        }
         return result
     }
 
@@ -307,6 +288,10 @@ final class DictationKeyMonitor {
             || flags.rawValue & DictationShortcut.leftOptionDeviceFlag != 0
         if type == .flagsChanged && keyCode == DictationShortcut.triggerKeyCode {
             input = .trigger(down: Self.triggerHeld(flags), otherModifiers: others)
+        } else if type == .flagsChanged && [54, 55, 59, 62].contains(keyCode) {
+            // Command (54 right, 55 left) or Control (59 left, 62 right).
+            input = .chordKeys(both: flags.contains(.maskControl) && flags.contains(.maskCommand),
+                               extra: !flags.intersection([.maskShift, .maskAlternate, .maskSecondaryFn]).isEmpty)
         } else if type == .flagsChanged {
             input = .otherModifier
         } else if keyCode == 53 {

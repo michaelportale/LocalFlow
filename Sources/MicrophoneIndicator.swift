@@ -55,9 +55,12 @@ final class MicrophoneIndicator {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 2
+        // The text column fills the pill, so a short destination can never squeeze the status title ("Lis…").
+        stack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: [statusIcon, stack])
         row.spacing = 10
         row.alignment = .centerY
+        row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(row)
         NSLayoutConstraint.activate([
@@ -65,7 +68,8 @@ final class MicrophoneIndicator {
             row.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
             row.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            detailLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            detailLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            stack.trailingAnchor.constraint(equalTo: row.trailingAnchor)
         ])
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main

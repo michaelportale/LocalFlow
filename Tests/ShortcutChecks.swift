@@ -9,8 +9,7 @@ enum ShortcutChecks {
         if !condition() { fputs("FAIL: \(message)\n", stderr); exit(1) }
     }
 
-    static func flushCallbacks(after seconds: Double = 0) async {
-        if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+    static func flushCallbacks() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
@@ -30,30 +29,34 @@ enum ShortcutChecks {
         check(result.action == .stop && !result.consume, "releasing after the 300 ms boundary finishes push-to-talk")
         check(gesture.handle(up, at: 0.4, isActive: false).action == nil, "a repeated release cannot stop twice")
 
-        // Double-tap for hands-free; tap to finish.
+        // Control+Command toggles hands-free; Right Option or the chord again finishes.
+        let both = G.Input.chordKeys(both: true, extra: false), released = G.Input.chordKeys(both: false, extra: false)
         gesture = G()
-        _ = gesture.handle(down, at: 1, isActive: false)
-        result = gesture.handle(up, at: 1.1, isActive: true)
-        check(result.action == nil, "a quick first tap keeps the provisional recording")
-        guard let generation = result.scheduleTapTimeout else { check(false, "a quick tap opens the double-tap window"); return }
-        result = gesture.handle(down, at: 1.25, isActive: true)
-        check(result.action == nil && result.handsFree, "the second tap locks hands-free without restarting")
-        check(gesture.handle(up, at: 1.3, isActive: true).action == nil, "releasing the second tap keeps recording")
-        check(gesture.handle(.tapTimeout(generation), at: 1.6, isActive: true).action == nil, "a late window timer cannot end a hands-free recording")
+        check(gesture.handle(both, at: 1, isActive: false).action == nil, "pressing Control+Command does nothing yet")
+        result = gesture.handle(released, at: 1.1, isActive: false)
+        check(result.action == .start && result.handsFree && !result.consume, "releasing a clean Control+Command starts hands-free")
+        check(gesture.handle(released, at: 1.15, isActive: true).action == nil, "releasing the second key does not toggle again")
         check(gesture.handle(.otherKey, at: 2, isActive: true).action == nil, "typing during hands-free passes through")
-        result = gesture.handle(down, at: 5, isActive: true)
-        check(result.action == .stop, "a tap finishes hands-free")
-        check(gesture.handle(up, at: 5.05, isActive: false).action == nil, "the finishing tap's release does nothing")
+        _ = gesture.handle(both, at: 5, isActive: true)
+        check(gesture.handle(released, at: 5.1, isActive: true).action == .stop, "Control+Command again finishes")
+        _ = gesture.handle(both, at: 6, isActive: false)
+        _ = gesture.handle(.otherKey, at: 6.05, isActive: false)
+        check(gesture.handle(released, at: 6.1, isActive: false).action == nil, "⌃⌘+key shortcuts (lock screen, emoji) never toggle dictation")
+        check(gesture.handle(.chordKeys(both: true, extra: true), at: 7, isActive: false).action == nil, "with Shift or Option added")
+        check(gesture.handle(released, at: 7.1, isActive: false).action == nil, "the chord is spoiled")
+        _ = gesture.handle(released, at: 8, isActive: false)
+        _ = gesture.handle(both, at: 9, isActive: false)
+        result = gesture.handle(released, at: 9.1, isActive: false)
+        check(result.action == .start, "hands-free starts again")
+        check(gesture.handle(down, at: 12, isActive: true).action == .stop, "a Right Option tap finishes hands-free")
+        check(gesture.handle(up, at: 12.05, isActive: false).action == nil, "its release does nothing")
 
-        // A single tap is not a dictation.
+        // A quick Right Option tap is not a dictation (and never a double-tap gesture other apps use).
         gesture = G()
         _ = gesture.handle(down, at: 10, isActive: false)
-        result = gesture.handle(up, at: 10.1, isActive: true)
-        check(gesture.handle(.tapTimeout(result.scheduleTapTimeout!), at: 10.45, isActive: true).action == .discard, "a lone tap is discarded quietly when the window closes")
-        _ = gesture.handle(down, at: 11, isActive: false)
-        result = gesture.handle(up, at: 11.1, isActive: true)
-        check(gesture.handle(.otherKey, at: 11.2, isActive: true).action == .discard, "typing right after a tap discards it")
-        check(gesture.handle(.tapTimeout(result.scheduleTapTimeout!), at: 11.45, isActive: false).action == nil, "the stale timer is ignored")
+        check(gesture.handle(up, at: 10.1, isActive: true).action == .discard, "a quick tap discards its provisional recording quietly")
+        _ = gesture.handle(down, at: 10.2, isActive: false)
+        check(gesture.handle(up, at: 10.25, isActive: true).action == .discard, "a second quick tap is just another discarded tap")
 
         // Option combinations stay native and discard the provisional recording.
         gesture = G()
@@ -112,20 +115,18 @@ enum ShortcutChecks {
         delivered = []
         _ = monitor.handle(down, at: 1)
         _ = monitor.handle(up, at: 1.05)
-        await flushCallbacks(after: DictationKeyGesture.doubleTapWindow + 0.1)
-        check(delivered == ["start", "discard"] && !active, "a lone tap starts provisionally and is discarded after the window")
+        await flushCallbacks()
+        check(delivered == ["start", "discard"] && !active, "a quick tap starts provisionally and is discarded")
 
         delivered = []
-        _ = monitor.handle(down, at: 2)
-        _ = monitor.handle(up, at: 2.05)
-        _ = monitor.handle(down, at: 2.2)
-        _ = monitor.handle(up, at: 2.25)
-        await flushCallbacks(after: DictationKeyGesture.doubleTapWindow + 0.1)
-        check(delivered == ["start"] && active, "a double-tap stays recording hands-free")
+        _ = monitor.handle(both, at: 2)
+        _ = monitor.handle(released, at: 2.1)
+        await flushCallbacks()
+        check(delivered == ["start"] && active, "Control+Command starts hands-free")
         _ = monitor.handle(down, at: 5)
         _ = monitor.handle(up, at: 5.05)
         await flushCallbacks()
-        check(delivered == ["start", "stop"] && !active, "the next tap finishes")
+        check(delivered == ["start", "stop"] && !active, "a Right Option tap finishes")
 
         delivered = []
         monitor.onStart = { delivered.append("rejected") }
