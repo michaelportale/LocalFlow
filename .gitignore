@@ -1,0 +1,17 @@
+.build/
+dist/
+.DS_Store
+backups/
+*.bak
+xcuserdata/
+*.xcuserstate
+
+# Machine-local records, dictation data, and credentials
+/docs/verification.md
+/docs/vocabulary-research.md
+/local-data/
+/recordings/
+/transcripts/
+/vocabulary.txt
+.env
+.env.*

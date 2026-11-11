@@ -1,0 +1,304 @@
+import AppKit
+import ApplicationServices
+
+struct AccessibilityReadBatch {
+    private let copyAttribute: (AXUIElement, CFString, UnsafeMutablePointer<CFTypeRef?>) -> AXError
+    private(set) var failed = false
+
+    init(copyAttribute: @escaping (AXUIElement, CFString, UnsafeMutablePointer<CFTypeRef?>) -> AXError = AXUIElementCopyAttributeValue) {
+        self.copyAttribute = copyAttribute
+    }
+
+    mutating func reset() { failed = false }
+
+    mutating func prepare(_ element: AXUIElement) -> Bool {
+        guard !failed else { return false }
+        failed = AXUIElementSetMessagingTimeout(element, 0.15) != .success
+        return !failed
+    }
+
+    mutating func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        guard !failed else { return nil }
+        var value: CFTypeRef?
+        switch copyAttribute(element, name as CFString, &value) {
+        case .success: return value
+        case .attributeUnsupported, .noValue, .notImplemented: return nil
+        default:
+            failed = true
+            return nil
+        }
+    }
+}
+
+struct PasteExpectation {
+    let value: String?
+
+    init(original: String?, range: NSRange?, ranges: [NSRange]?, text: String) {
+        guard let original, let range,
+              ranges == nil || ranges == [range],
+              range.location >= 0, range.length >= 0,
+              range.location <= (original as NSString).length,
+              range.length <= (original as NSString).length - range.location else {
+            value = nil
+            return
+        }
+        let expected = (original as NSString).replacingCharacters(in: range, with: text)
+        // An unchanged value cannot prove that the target handled a paste event.
+        value = expected == original ? nil : expected
+    }
+
+    func isConfirmed(by observed: String?) -> Bool {
+        guard let value else { return false }
+        return observed == value
+    }
+}
+
+struct PendingPaste {
+    private(set) var token: UUID?
+    private var restoration: (() -> Void)?
+
+    mutating func begin(restoring restoration: @escaping () -> Void) -> UUID {
+        precondition(token == nil)
+        let token = UUID()
+        self.token = token
+        self.restoration = restoration
+        return token
+    }
+
+    mutating func complete(_ token: UUID) -> Bool {
+        guard self.token == token else { return false }
+        restoreNow()
+        return true
+    }
+
+    mutating func restoreNow() {
+        let restore = restoration
+        token = nil
+        restoration = nil
+        restore?()
+    }
+}
+
+@MainActor
+final class TextInsertion {
+    private var targetPID: pid_t?
+    private var targetField: AXUIElement?
+    private var selection: SelectionSnapshot?
+    private let isTrusted: () -> Bool
+    private let frontmostApplication: () -> NSRunningApplication?
+    private let pasteboard: NSPasteboard
+    private var reads = AccessibilityReadBatch()
+    private(set) var targetName: String?
+    private(set) var captureMessage = "Focus an editable text field in another app before dictating."
+    var onDelivery: ((String) -> Void)?
+    var busy: Bool { pendingPaste.token != nil }
+    private var pendingPaste = PendingPaste()
+
+    init(isTrusted: @escaping () -> Bool = AXIsProcessTrusted,
+         frontmostApplication: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
+         pasteboard: NSPasteboard = .general) {
+        self.isTrusted = isTrusted
+        self.frontmostApplication = frontmostApplication
+        self.pasteboard = pasteboard
+    }
+
+    private func focusedField(_ pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        guard reads.prepare(app), let value = attribute(app, kAXFocusedUIElementAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let field = value as! AXUIElement
+        return reads.prepare(field) ? field : nil
+    }
+
+    private func attribute(_ field: AXUIElement, _ name: String) -> CFTypeRef? {
+        reads.value(field, name)
+    }
+
+    private func fieldIssue(_ field: AXUIElement) -> String? {
+        let role = attribute(field, kAXRoleAttribute) as? String
+        let subrole = attribute(field, kAXSubroleAttribute) as? String
+        if subrole == kAXSecureTextFieldSubrole ||
+            attribute(field, NSAccessibility.Attribute.containsProtectedContent.rawValue) as? Bool == true {
+            return "This field is protected. Focus a regular text field before dictating."
+        }
+        // Custom and browser editors must expose an editable accessibility role.
+        guard let role, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else {
+            return "No editable text field is focused. Click where you want to type, then try again."
+        }
+        if attribute(field, kAXEnabledAttribute) as? Bool == false ||
+            attribute(field, kAXIsEditableAttribute) as? Bool == false {
+            return "This field is not editable. Focus an editable text field before dictating."
+        }
+        return nil
+    }
+
+    private struct SelectionSnapshot: Equatable {
+        let range: NSRange?
+        let ranges: [NSRange]?
+        let selectedText: String?
+        let value: String?
+    }
+
+    private func range(_ value: CFTypeRef?) -> NSRange? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        let axValue = value as! AXValue
+        var range = CFRange()
+        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range) else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    private func snapshot(_ field: AXUIElement) -> SelectionSnapshot? {
+        let result = SelectionSnapshot(
+            range: range(attribute(field, kAXSelectedTextRangeAttribute)),
+            ranges: (attribute(field, kAXSelectedTextRangesAttribute) as? [CFTypeRef])?.compactMap { range($0) },
+            selectedText: attribute(field, kAXSelectedTextAttribute) as? String,
+            value: attribute(field, kAXValueAttribute) as? String
+        )
+        return reads.failed ? nil : result
+    }
+
+    @discardableResult
+    func capture() -> Bool {
+        targetPID = nil
+        targetField = nil
+        selection = nil
+        targetName = nil
+        reads.reset()
+        guard !busy else {
+            captureMessage = "The previous paste is still finishing. Try dictation again in a moment."
+            return false
+        }
+        guard isTrusted() else {
+            captureMessage = "Enable LocalFlow in System Settings → Privacy & Security → Accessibility, then focus a text field."
+            return false
+        }
+        guard let app = frontmostApplication(), app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            captureMessage = "Focus an editable text field in another app before dictating."
+            return false
+        }
+        guard let field = focusedField(app.processIdentifier) else {
+            captureMessage = reads.failed ? "The target app did not respond to Accessibility. Try again when it is ready." :
+                "No accessible text field is focused in \(app.localizedName ?? "this app"). Click a text field, then try again."
+            return false
+        }
+        let issue = fieldIssue(field)
+        guard !reads.failed else {
+            captureMessage = "Could not verify the target text field. Try again when the app is ready."
+            return false
+        }
+        if let issue {
+            captureMessage = issue
+            return false
+        }
+        guard let capturedSelection = snapshot(field) else {
+            captureMessage = "Could not read the text selection. Try again when the app is ready."
+            return false
+        }
+        guard frontmostApplication()?.processIdentifier == app.processIdentifier,
+              let current = focusedField(app.processIdentifier), CFEqual(current, field),
+              snapshot(current) == capturedSelection else {
+            captureMessage = "Focus or selection changed while starting. Focus your text field and try again."
+            return false
+        }
+        targetPID = app.processIdentifier
+        targetField = field
+        selection = capturedSelection
+        targetName = app.localizedName ?? "the focused app"
+        captureMessage = "Ready to insert into \(targetName!)."
+        return true
+    }
+
+    private func validationMessage(pid: pid_t, original: AXUIElement) -> String? {
+        reads.reset()
+        guard isTrusted(), frontmostApplication()?.processIdentifier == pid,
+              let field = focusedField(pid), CFEqual(field, original), fieldIssue(field) == nil else {
+            return "Focus changed or field is protected. Nothing inserted; use Copy text."
+        }
+        guard let current = snapshot(field), let selection else {
+            return "Could not verify the text selection. Nothing inserted; use Copy text."
+        }
+        guard current == selection else {
+            return "The text or selection changed. Nothing inserted; use Copy text."
+        }
+        return nil
+    }
+
+    func insert(_ text: String) -> String {
+        guard !busy else { return "Previous paste is still finishing. Use Copy text." }
+        guard let pid = targetPID, let original = targetField else {
+            return "Text ready. Automatic insertion needs Accessibility and a focused text field. Use Copy text."
+        }
+        if let message = validationMessage(pid: pid, original: original) { return message }
+
+        let board = pasteboard
+        var saved: [NSPasteboardItem] = []
+        // Don't clear a clipboard we cannot faithfully snapshot.
+        for item in board.pasteboardItems ?? [] {
+            let clone = NSPasteboardItem()
+            for type in item.types {
+                guard let data = item.data(forType: type) else {
+                    return "Clipboard could not be preserved. Nothing inserted; use Copy text."
+                }
+                clone.setData(data, forType: type)
+            }
+            saved.append(clone)
+        }
+        guard let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
+            return "Could not prepare paste. Use Copy text."
+        }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        if let message = validationMessage(pid: pid, original: original) { return message }
+        board.clearContents()
+        guard board.setString(text, forType: .string) else {
+            board.clearContents()
+            if !saved.isEmpty { board.writeObjects(saved) }
+            return "Could not stage paste. Use Copy text."
+        }
+        let staged = board.changeCount
+        let operation = pendingPaste.begin {
+            if shouldRestoreClipboard(stagedCount: staged, currentCount: board.changeCount) {
+                board.clearContents()
+                if !saved.isEmpty { board.writeObjects(saved) }
+            }
+        }
+        let expected = PasteExpectation(original: selection?.value, range: selection?.range,
+                                       ranges: selection?.ranges, text: text)
+        // Target the captured process; never simulate Return/Send.
+        down.postToPid(pid)
+        up.postToPid(pid)
+        let deadline = DispatchTime.now() + 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline)
+        }
+        return "Pasting into the original text field…"
+    }
+
+    private func checkDelivery(_ operation: UUID, pid: pid_t, field: AXUIElement,
+                               expected: PasteExpectation, deadline: DispatchTime) {
+        guard pendingPaste.token == operation else { return }
+        if expected.value != nil, DispatchTime.now() < deadline {
+            reads.reset()
+            if isTrusted(), frontmostApplication()?.processIdentifier == pid,
+               let current = focusedField(pid), CFEqual(current, field), fieldIssue(current) == nil,
+               expected.isConfirmed(by: attribute(current, kAXValueAttribute) as? String), !reads.failed {
+                if pendingPaste.complete(operation) { onDelivery?("Inserted transcript into the original text field.") }
+                return
+            }
+        }
+        if DispatchTime.now() >= deadline {
+            let message = expected.value == nil
+                ? "Paste sent. This editor cannot confirm insertion. Check the field; use Copy text if needed."
+                : "Paste sent, but insertion was not confirmed. Check the field; use Copy text if needed."
+            if pendingPaste.complete(operation) { onDelivery?(message) }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.1, deadline)) { [weak self] in
+            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline)
+        }
+    }
+
+    func restoreClipboardNow() { pendingPaste.restoreNow() }
+}

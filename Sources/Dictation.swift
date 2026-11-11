@@ -1,0 +1,280 @@
+import AVFoundation
+import Speech
+import ApplicationServices
+
+@MainActor
+final class Dictation {
+    private(set) var session = DictationSession()
+    var onChange: (() -> Void)?
+    var onComplete: ((String) -> Void)?
+    private(set) var message = "Click Set up to prepare local dictation."
+    private var engine: AVAudioEngine?
+    private var analyzer: SpeechAnalyzer?
+    private var input: AsyncStream<AnalyzerInput>.Continuation?
+    private var worker: Task<Void, Never>?
+    private var results: Task<Void, Error>?
+    private var deadline: Timer?
+    private var limit: Timer?
+    private var hasTap = false
+    private var conversion: AudioConversion?
+    private var setupInProgress = false
+    private(set) var modelIsReady = false
+    private(set) var modelStatusMessage = "Checking…"
+    private var statusRequest = 0
+    private var configurationObserver: NSObjectProtocol?
+    private let preparation = SpeechPreparation()
+    private var isSuspended = false
+    var microphoneIsOn: Bool { engine?.isRunning == true }
+
+    static func makeTranscriber() async throws -> DictationTranscriber {
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
+            throw LocalFlowError.message("Apple's on-device transcriber is unavailable for US English on this Mac.")
+        }
+        // Asset status is reservation-specific even when model files are already on this Mac.
+        let installed = await DictationTranscriber.installedLocales
+        if installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) {
+            try await AssetInventory.reserve(locale: locale)
+        }
+        return DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults], attributeOptions: [])
+    }
+
+    static func applyVocabulary(to analyzer: SpeechAnalyzer) async throws {
+        let terms = try PersonalVocabulary.load()
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = terms
+        try await analyzer.setContext(context)
+    }
+
+    func refreshStatus() {
+        guard session.phase == .idle, !setupInProgress, !isSuspended else { return }
+        statusRequest += 1
+        let request = statusRequest
+        Task {
+            do {
+                let transcriber = try await Self.makeTranscriber()
+                let installed = await AssetInventory.status(forModules: [transcriber]) == .installed
+                guard session.phase == .idle, !setupInProgress, request == statusRequest else { return }
+                modelIsReady = installed
+                modelStatusMessage = installed ? "Ready" : "Download required"
+                if installed { preparation.warm() }
+                let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                message = "Local model: \(installed ? "ready" : "download required") · Microphone: \(mic ? "allowed" : "setup required")\nAutomatic insertion: \(AXIsProcessTrusted() ? "allowed" : "Accessibility setup required")"
+                onChange?()
+            } catch {
+                guard session.phase == .idle, !setupInProgress, request == statusRequest else { return }
+                modelIsReady = false
+                modelStatusMessage = error.localizedDescription
+                show(error.localizedDescription)
+            }
+        }
+    }
+
+    // Called only by the explicit model download button, never at launch or record.
+    func downloadModel() {
+        guard session.phase == .idle, !setupInProgress else { return }
+        setupInProgress = true
+        modelStatusMessage = "Preparing download…"
+        show("Preparing Apple's model download…")
+        Task {
+            defer { setupInProgress = false }
+            do {
+                let transcriber = try await Self.makeTranscriber()
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    modelStatusMessage = "Downloading… keep LocalFlow open"
+                    show("Downloading Apple's local model. Size is managed by macOS; this may take several minutes…")
+                    try await request.downloadAndInstall()
+                }
+                modelIsReady = await AssetInventory.status(forModules: [transcriber]) == .installed
+                modelStatusMessage = modelIsReady ? "Ready" : "Installation incomplete — try again"
+                if modelIsReady && !isSuspended { preparation.warm() }
+                show(modelIsReady ? "Local model ready. Hold Fn in a text field to dictate." : "Model installation did not finish. Try Download model again.")
+            } catch {
+                modelStatusMessage = "Download failed: \(error.localizedDescription)"
+                show(modelStatusMessage)
+            }
+        }
+    }
+
+    func start() {
+        guard !isSuspended else { show("Unlock this Mac before starting dictation."); return }
+        guard !setupInProgress else { show("Wait for model setup to finish."); return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            show("Microphone permission is needed. Open LocalFlow → Setup → Allow.")
+            return
+        }
+        guard let id = session.start() else { return }
+        show("Preparing local speech engine…")
+        worker = Task {
+            do {
+                let prepared = try await preparation.take()
+                guard !Task.isCancelled, session.id == id, session.phase == .recording else {
+                    await prepared.analyzer.cancelAndFinishNow()
+                    return
+                }
+                let transcriber = prepared.transcriber
+                let analyzer = prepared.analyzer
+                let format = prepared.format
+                self.analyzer = analyzer
+                modelIsReady = true
+                modelStatusMessage = "Ready"
+
+                let engine = AVAudioEngine()
+                let node = engine.inputNode
+                let natural = node.outputFormat(forBus: 0)
+                guard natural.sampleRate > 0, natural.channelCount > 0 else {
+                    throw LocalFlowError.message("No usable microphone. Check the system sound input.")
+                }
+                let converter = try AudioConversion(from: natural, to: format)
+                conversion = converter
+                let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(100))
+                input = continuation
+                self.engine = engine
+                node.installTap(onBus: 0, bufferSize: 1024, format: natural) { [weak self] buffer, _ in
+                    do {
+                        let converted = try converter.convert(buffer)
+                        guard converted.frameLength > 0 else { return }
+                        if case .dropped = continuation.yield(AnalyzerInput(buffer: converted)) {
+                            Task { @MainActor in self?.fail(id, "Speech engine fell behind; recording stopped. Copy any partial text manually.") }
+                        }
+                    } catch {
+                        let detail = error.localizedDescription
+                        Task { @MainActor in self?.fail(id, "Audio error: \(detail)") }
+                    }
+                }
+                hasTap = true
+
+                results = Task {
+                    var committed = ""
+                    do {
+                        for try await result in transcriber.results {
+                            try Task.checkCancellation()
+                            guard self.session.id == id else { return }
+                            let phrase = String(result.text.characters)
+                            if result.isFinal { committed += phrase }
+                            let current = result.isFinal ? committed : committed + phrase
+                            if self.session.update(id: id, text: current) { self.onChange?() }
+                        }
+                    } catch {
+                        self.fail(id, "Recognition failed: \(error.localizedDescription). Copy any partial text manually.")
+                        throw error
+                    }
+                }
+                try await analyzer.start(inputSequence: stream)
+                try Task.checkCancellation()
+                guard session.id == id, session.phase == .recording else { return }
+                engine.prepare()
+                try engine.start()
+                configurationObserver = NotificationCenter.default.addObserver(
+                    forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.fail(id, "Microphone configuration changed. Recording stopped; start again when ready.") }
+                }
+                limit = Timer(timeInterval: 120, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.stop() }
+                }
+                if let limit { RunLoop.main.add(limit, forMode: .common) }
+                show("Listening locally… \(DictationShortcut.label) to finish · Cancel to discard insertion")
+            } catch {
+                if session.id == id { fail(id, "Dictation stopped: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    func stop() {
+        guard let id = session.stop() else { return }
+        guard engine?.isRunning == true, let analyzer else {
+            fail(id, "Stopped before the microphone started. Try again when ready.")
+            return
+        }
+        do {
+            try stopAudio(flush: true)
+        } catch {
+            fail(id, "Audio finalization failed: \(error.localizedDescription). Nothing inserted.")
+            return
+        }
+        show("Finishing local transcript…")
+        deadline = Timer(timeInterval: 8, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fail(id, "Final result timed out. Partial text is available to copy; nothing was inserted.") }
+        }
+        if let deadline { RunLoop.main.add(deadline, forMode: .common) }
+        worker = Task {
+            do {
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+                try await results?.value
+                guard session.id == id else { return }
+                let text = session.complete(id: id, text: session.text)
+                cleanUp()
+                show(text == nil ? "No speech recognized. Nothing was inserted." : "Transcript ready.")
+                if let text { onComplete?(text) }
+            } catch {
+                if session.id == id { fail(id, "Recognition failed: \(error.localizedDescription). Copy any partial text manually.") }
+            }
+        }
+    }
+
+    func cancel() {
+        session.cancel()
+        cleanUp()
+        show("Cancelled. Nothing was inserted. Any text remains here until your next recording.")
+    }
+
+    func suspend() {
+        isSuspended = true
+        cancel()
+        preparation.discard()
+    }
+
+    func resume() {
+        isSuspended = false
+        refreshStatus()
+    }
+
+    func vocabularyDidChange() {
+        preparation.discard()
+        if session.phase == .idle && modelIsReady && !isSuspended { preparation.warm() }
+    }
+
+    func show(_ text: String) {
+        statusRequest += 1
+        message = text
+        onChange?()
+    }
+
+    private func fail(_ id: UUID, _ text: String) {
+        guard session.id == id else { return }
+        session.fail(id: id)
+        cleanUp()
+        show(text)
+    }
+
+    private func stopAudio(flush: Bool = false) throws {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        engine?.stop()
+        if hasTap { engine?.inputNode.removeTap(onBus: 0); hasTap = false }
+        if flush, let final = try conversion?.flush(), final.frameLength > 0 {
+            if case .dropped = input?.yield(AnalyzerInput(buffer: final)) {
+                throw LocalFlowError.message("The speech queue was full at the end of recording.")
+            }
+        }
+        input?.finish()
+        input = nil
+        limit?.invalidate()
+        limit = nil
+    }
+
+    private func cleanUp() {
+        try? stopAudio()
+        worker?.cancel()
+        worker = nil
+        results?.cancel()
+        results = nil
+        if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
+        analyzer = nil
+        engine = nil
+        conversion = nil
+        deadline?.invalidate()
+        deadline = nil
+        if modelIsReady && !isSuspended { preparation.warm() }
+    }
+}

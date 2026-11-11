@@ -1,0 +1,651 @@
+import AppKit
+import AVFoundation
+import ApplicationServices
+import Carbon
+import Speech
+
+private final class SectionDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let dictation = Dictation()
+    private let insertion = TextInsertion()
+    private let keys = DictationKeyMonitor()
+    private var statusItem: NSStatusItem!
+    private var panel: NSPanel!
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private let transcript = NSTextView()
+    private let transcriptParagraph = NSMutableParagraphStyle()
+    private let accentColor = NSColor(srgbRed: 0.8, green: 1, blue: 0.275, alpha: 1)
+    private var toggleButton: NSButton!
+    private var copyButton: NSButton!
+    private var cancelButton: NSButton!
+    private var toggleItem: NSMenuItem!
+    private var copyItem: NSMenuItem!
+    private var hotkey: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var hotkeyStatus: OSStatus = -1
+    private var observers: [NSObjectProtocol] = []
+    private var microphoneIndicator: MicrophoneIndicator!
+    private var previousPhase: DictationSession.Phase = .idle
+    private var isPreview = false
+    private var recoveredText = ""
+    private var lastResultMessage: String?
+    private var sections: [NSView] = []
+    private var tabs: NSSegmentedControl!
+    private let readiness = NSTextField(labelWithString: "Checking setup…")
+    private let destination = NSTextField(labelWithString: "Click a text field in any app, then hold Fn.")
+    private let emptyTranscript = NSTextField(wrappingLabelWithString: "Your last transcript will appear here.")
+    private let vocabularyEditor = NSTextView()
+    private let vocabularyStatus = NSTextField(wrappingLabelWithString: "")
+    private var importButton: NSButton!
+    private var modelButton: NSButton!
+    private var micButton: NSButton!
+    private var accessButton: NSButton!
+    private let modelState = NSTextField(wrappingLabelWithString: "Checking…")
+    private let micState = NSTextField(wrappingLabelWithString: "")
+    private let accessState = NSTextField(wrappingLabelWithString: "")
+    private let keyState = NSTextField(wrappingLabelWithString: "")
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        microphoneIndicator = MicrophoneIndicator()
+        buildWindow()
+        buildMenu()
+        reloadVocabulary()
+        dictation.onChange = { [weak self] in self?.refresh() }
+        dictation.onComplete = { [weak self] text in
+            guard let self else { return }
+            let result = self.isPreview ? "Preview ready. Copy it, or use Fn from another app to insert directly." : self.insertion.insert(text)
+            self.notify(result)
+        }
+        insertion.onDelivery = { [weak self] result in self?.notify(result) }
+        keys.isActive = { [weak self] in self?.dictation.session.phase != .idle }
+        keys.onStart = { [weak self] in self?.startDictation(preview: false) }
+        keys.onStop = { [weak self] in self?.dictation.stop() }
+        keys.onCancel = { [weak self] in self?.cancel() }
+        keys.onAvailabilityChange = { [weak self] available in
+            guard let self else { return }
+            if !available && self.dictation.session.phase != .idle { self.cancel() }
+            self.refresh()
+        }
+        _ = keys.start()
+        registerHotkey()
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keys.reset(); self?.dictation.suspend() }
+            })
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dictation.resume() }
+            })
+        }
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshSetup() }
+        })
+        showWindow()
+        dictation.refreshStatus()
+        if CommandLine.arguments.contains("--smoke-test") {
+            Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { exit(1) }
+                    print("UI visible: \(self.panel.isVisible); fallback shortcut: \(self.hotkeyStatus)")
+                    print("Fn available: \(self.keys.isAvailable); Accessibility: \(AXIsProcessTrusted()); microphone: \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+                    print("Indicator can take focus: \(self.microphoneIndicator.panel.canBecomeKey)")
+                    print("No microphone capture or permission requests")
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        if CommandLine.arguments.contains("--reopen-test") {
+            panel.orderOut(nil)
+            _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    let passed = self?.panel.isVisible == true && self?.panel.isKeyWindow == true
+                    print("Reopen brings setup window forward: \(passed)")
+                    exit(passed ? 0 : 1)
+                }
+            }
+        }
+    }
+
+    private func buildMenu() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.toolTip = "LocalFlow · Hold Fn to talk"
+        let menu = NSMenu()
+        toggleItem = NSMenuItem(title: "Start dictation", action: #selector(toggle), keyEquivalent: "")
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+        copyItem = NSMenuItem(title: "Copy last transcript", action: #selector(copyTranscript), keyEquivalent: "")
+        copyItem.target = self
+        menu.addItem(copyItem)
+        menu.addItem(.separator())
+        let show = NSMenuItem(title: "Open LocalFlow…", action: #selector(showWindow), keyEquivalent: "")
+        show.target = self
+        menu.addItem(show)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit LocalFlow", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+        statusItem.menu = menu
+    }
+
+    private func label(_ text: String, size: CGFloat = 13, color: NSColor = .labelColor, weight: NSFont.Weight = .regular) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: size, weight: weight)
+        field.textColor = color
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        return field
+    }
+
+    private func button(_ title: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .rounded
+        return button
+    }
+
+    private func column(_ views: [NSView], spacing: CGFloat = 12) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = spacing
+        return stack
+    }
+
+    private func setupRow(_ title: String, detail: String, state: NSTextField, button actionButton: NSButton) -> NSView {
+        state.font = .systemFont(ofSize: 12, weight: .medium)
+        state.lineBreakMode = .byWordWrapping
+        state.maximumNumberOfLines = 0
+        let text = column([label(title, size: 14, weight: .semibold), label(detail, size: 12, color: .secondaryLabelColor), state], spacing: 4)
+        let row = NSView()
+        text.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(text)
+        row.addSubview(actionButton)
+        for field in text.arrangedSubviews { field.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true }
+        NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: row.leadingAnchor), text.topAnchor.constraint(equalTo: row.topAnchor), text.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            actionButton.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 16), actionButton.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            actionButton.centerYAnchor.constraint(equalTo: row.centerYAnchor), actionButton.widthAnchor.constraint(equalToConstant: 104)
+        ])
+        return row
+    }
+
+    private func divider() -> NSBox {
+        let line = NSBox()
+        line.boxType = .separator
+        return line
+    }
+
+    private func scrollableSection(_ section: NSStackView, name: String) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.identifier = NSUserInterfaceItemIdentifier(name)
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        let document = SectionDocumentView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        section.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(section)
+        for view in section.arrangedSubviews { view.widthAnchor.constraint(equalTo: section.widthAnchor).isActive = true }
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            section.leadingAnchor.constraint(equalTo: document.leadingAnchor), section.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            section.topAnchor.constraint(equalTo: document.topAnchor, constant: 4), section.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12)
+        ])
+        return scroll
+    }
+
+    private func buildWindow() {
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 660), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        panel.title = "LocalFlow"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.contentMinSize = NSSize(width: 520, height: 480)
+        panel.delegate = self
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.level = .normal
+        panel.center()
+        let glass = NSGlassEffectView()
+        glass.identifier = NSUserInterfaceItemIdentifier("glassSurface")
+        glass.style = .regular
+        glass.cornerRadius = 14
+        glass.tintColor = NSColor.black.withAlphaComponent(0.12)
+        glass.contentView = NSView()
+        panel.contentView = glass
+        let content = glass.contentView!
+        let icon = NSImageView()
+        icon.identifier = NSUserInterfaceItemIdentifier("brandIcon")
+        icon.image = Bundle.main.url(forResource: "LocalFlow", withExtension: "png").flatMap { NSImage(contentsOf: $0) } ?? NSImage(named: NSImage.applicationIconName)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityLabel("LocalFlow")
+        icon.widthAnchor.constraint(equalToConstant: 38).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        readiness.font = .systemFont(ofSize: 12, weight: .medium)
+        readiness.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let header = NSStackView(views: [icon, label("LocalFlow", size: 21, weight: .semibold), NSView(), readiness])
+        header.spacing = 10
+        header.alignment = .centerY
+        tabs = NSSegmentedControl(labels: ["Dictation", "Vocabulary", "Setup"], trackingMode: .selectOne, target: self, action: #selector(changeSection))
+        tabs.selectedSegment = 0
+        tabs.segmentStyle = .rounded
+        tabs.segmentDistribution = .fillEqually
+
+        let keycap = NSBox()
+        keycap.boxType = .custom
+        keycap.borderWidth = 1
+        keycap.borderColor = NSColor.labelColor.withAlphaComponent(0.18)
+        keycap.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.78)
+        keycap.cornerRadius = 11
+        keycap.wantsLayer = true
+        let keyShadow = NSShadow()
+        keyShadow.shadowColor = NSColor.black.withAlphaComponent(0.36)
+        keyShadow.shadowBlurRadius = 0
+        keyShadow.shadowOffset = NSSize(width: 0, height: -3)
+        keycap.shadow = keyShadow
+        keycap.contentViewMargins = .zero
+        keycap.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        keycap.heightAnchor.constraint(equalToConstant: 60).isActive = true
+        let keyLabel = label("fn", size: 26, weight: .medium)
+        keyLabel.font = .monospacedSystemFont(ofSize: 26, weight: .medium)
+        keyLabel.translatesAutoresizingMaskIntoConstraints = false
+        keycap.addSubview(keyLabel)
+        NSLayoutConstraint.activate([keyLabel.centerXAnchor.constraint(equalTo: keycap.centerXAnchor), keyLabel.centerYAnchor.constraint(equalTo: keycap.centerYAnchor)])
+        let instruction = column([
+            label("Hold to speak.", size: 18, weight: .semibold),
+            label("Release to insert into your text box.", size: 13, color: .secondaryLabelColor),
+            label("Tap for hands-free · Tap again to finish · Esc cancels", size: 11, color: .secondaryLabelColor)
+        ], spacing: 6)
+        let shortcut = NSStackView(views: [keycap, instruction])
+        shortcut.spacing = 16
+        shortcut.alignment = .centerY
+        destination.font = .systemFont(ofSize: 12)
+        destination.textColor = .secondaryLabelColor
+        destination.lineBreakMode = .byTruncatingTail
+        status.identifier = NSUserInterfaceItemIdentifier("deliveryResult")
+        status.font = .systemFont(ofSize: 15, weight: .semibold)
+        status.textColor = .labelColor
+        status.setContentCompressionResistancePriority(.required, for: .vertical)
+        let receipt = column([status, destination], spacing: 5)
+        for view in receipt.arrangedSubviews { view.widthAnchor.constraint(equalTo: receipt.widthAnchor).isActive = true }
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        transcript.isEditable = false
+        transcript.isSelectable = true
+        transcript.font = .systemFont(ofSize: 16)
+        transcript.textColor = .textColor
+        transcript.drawsBackground = false
+        transcriptParagraph.lineSpacing = 6
+        transcript.defaultParagraphStyle = transcriptParagraph
+        transcript.textContainerInset = NSSize(width: 18, height: 16)
+        transcript.autoresizingMask = [.width]
+        transcript.isVerticallyResizable = true
+        transcript.textContainer?.widthTracksTextView = true
+        transcript.setAccessibilityLabel("Last transcript")
+        scroll.documentView = transcript
+        emptyTranscript.font = .systemFont(ofSize: 14)
+        emptyTranscript.textColor = .secondaryLabelColor
+        let transcriptSurface = NSBox()
+        transcriptSurface.identifier = NSUserInterfaceItemIdentifier("transcriptSurface")
+        transcriptSurface.boxType = .custom
+        transcriptSurface.borderWidth = 1
+        transcriptSurface.borderColor = NSColor.labelColor.withAlphaComponent(0.12)
+        transcriptSurface.fillColor = NSColor.textBackgroundColor.withAlphaComponent(0.94)
+        transcriptSurface.cornerRadius = 9
+        transcriptSurface.contentViewMargins = .zero
+        let retention = label("Only the latest transcript is kept.", size: 11, color: .secondaryLabelColor)
+        for view in [scroll, emptyTranscript, retention] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            transcriptSurface.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: transcriptSurface.leadingAnchor, constant: 2), scroll.trailingAnchor.constraint(equalTo: transcriptSurface.trailingAnchor, constant: -2),
+            scroll.topAnchor.constraint(equalTo: transcriptSurface.topAnchor, constant: 2), scroll.bottomAnchor.constraint(equalTo: retention.topAnchor, constant: -8),
+            emptyTranscript.leadingAnchor.constraint(equalTo: transcriptSurface.leadingAnchor, constant: 20), emptyTranscript.trailingAnchor.constraint(equalTo: transcriptSurface.trailingAnchor, constant: -20), emptyTranscript.topAnchor.constraint(equalTo: transcriptSurface.topAnchor, constant: 20),
+            retention.leadingAnchor.constraint(equalTo: transcriptSurface.leadingAnchor, constant: 20), retention.trailingAnchor.constraint(equalTo: transcriptSurface.trailingAnchor, constant: -20), retention.bottomAnchor.constraint(equalTo: transcriptSurface.bottomAnchor, constant: -16),
+            transcriptSurface.heightAnchor.constraint(equalToConstant: 226)
+        ])
+        toggleButton = button("Test microphone…", #selector(preview))
+        toggleButton.identifier = NSUserInterfaceItemIdentifier("microphoneTest")
+        toggleButton.toolTip = "Preview dictation here without inserting into another app."
+        cancelButton = button("Cancel", #selector(cancel))
+        copyButton = button("Copy text", #selector(copyTranscript))
+        copyButton.identifier = NSUserInterfaceItemIdentifier("copyTranscript")
+        copyButton.controlSize = .large
+        copyButton.tintProminence = .primary
+        copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        copyButton.imagePosition = .imageLeading
+        copyButton.widthAnchor.constraint(equalToConstant: 126).isActive = true
+        copyButton.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        let privacyIcon = NSImageView(image: NSImage(systemSymbolName: "lock", accessibilityDescription: nil)!)
+        privacyIcon.contentTintColor = .secondaryLabelColor
+        privacyIcon.widthAnchor.constraint(equalToConstant: 12).isActive = true
+        let privacy = NSStackView(views: [privacyIcon, label("Audio stays on this Mac", size: 11, color: .secondaryLabelColor)])
+        privacy.spacing = 6
+        privacy.alignment = .centerY
+        let recovery = NSStackView(views: [privacy, NSView(), copyButton])
+        recovery.spacing = 8
+        recovery.alignment = .centerY
+        let controls = NSStackView(views: [toggleButton, cancelButton, NSView(), label("Fn / Globe", size: 11, color: .secondaryLabelColor)])
+        controls.spacing = 8
+        controls.alignment = .centerY
+        let dictationView = column([shortcut, divider(), receipt, transcriptSurface, recovery, divider(), controls], spacing: 16)
+
+        let vocabularyScroll = NSScrollView()
+        vocabularyScroll.hasVerticalScroller = true
+        vocabularyScroll.autohidesScrollers = true
+        vocabularyScroll.borderType = .bezelBorder
+        vocabularyEditor.font = .systemFont(ofSize: 14)
+        vocabularyEditor.isRichText = false
+        vocabularyEditor.isAutomaticSpellingCorrectionEnabled = false
+        vocabularyEditor.isAutomaticTextReplacementEnabled = false
+        vocabularyEditor.isAutomaticQuoteSubstitutionEnabled = false
+        vocabularyEditor.textContainerInset = NSSize(width: 12, height: 12)
+        vocabularyEditor.isVerticallyResizable = true
+        vocabularyEditor.autoresizingMask = [.width]
+        vocabularyEditor.textContainer?.widthTracksTextView = true
+        vocabularyEditor.setAccessibilityLabel("Personal vocabulary, one word or phrase per line")
+        vocabularyScroll.documentView = vocabularyEditor
+        vocabularyScroll.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        vocabularyStatus.font = .systemFont(ofSize: 12)
+        vocabularyStatus.textColor = .secondaryLabelColor
+        importButton = button("Import from notes…", #selector(importVocabulary))
+        let vocabularyControls = NSStackView(views: [button("Save vocabulary", #selector(saveVocabulary)), importButton, button("Reload", #selector(reloadVocabulary))])
+        vocabularyControls.spacing = 8
+        let vocabularyView = column([
+            label("Your words, spelled your way.", size: 20, weight: .semibold),
+            label("Names, projects, and phrases you use. One per line, up to 100. Saved words guide recognition from your next recording.", size: 13, color: .secondaryLabelColor),
+            vocabularyScroll, vocabularyControls, vocabularyStatus,
+            label("Import reads local note titles and project names. Review the words, then save. Your notes are never uploaded.", size: 11, color: .secondaryLabelColor)
+        ], spacing: 16)
+        modelButton = button("Download…", #selector(downloadModel))
+        micButton = button("Allow…", #selector(allowMicrophone))
+        accessButton = button("Enable…", #selector(allowAccessibility))
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let versionLabel = label("LocalFlow \(version)" + (build.map { " · Build \($0)" } ?? ""), size: 11, color: .secondaryLabelColor)
+        versionLabel.identifier = NSUserInterfaceItemIdentifier("appVersion")
+        let setup = column([
+            label("Ready when you are.", size: 20, weight: .semibold),
+            label("Check access, then keep writing in your own app.", size: 13, color: .secondaryLabelColor),
+            setupRow("Local speech model", detail: "Apple speech recognition on this Mac.", state: modelState, button: modelButton),
+            setupRow("Microphone", detail: "Records only when you start dictation.", state: micState, button: micButton),
+            setupRow("Insert into your apps", detail: "Accessibility enables insertion and Fn control.", state: accessState, button: accessButton),
+            setupRow("Fn / Globe key", detail: "If emoji or Apple Dictation opens, set “Press 🌐 key to” to Do Nothing.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
+            button("Refresh setup", #selector(refreshSetup)),
+            label("Backup shortcut: Control–Shift–D. Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
+            versionLabel
+        ], spacing: 18)
+        sections = [scrollableSection(dictationView, name: "dictationSection"), scrollableSection(vocabularyView, name: "vocabularySection"), scrollableSection(setup, name: "setupSection")]
+        let sectionHolder = NSView()
+        for section in sections {
+            section.translatesAutoresizingMaskIntoConstraints = false
+            sectionHolder.addSubview(section)
+            NSLayoutConstraint.activate([
+                section.leadingAnchor.constraint(equalTo: sectionHolder.leadingAnchor), section.trailingAnchor.constraint(equalTo: sectionHolder.trailingAnchor),
+                section.topAnchor.constraint(equalTo: sectionHolder.topAnchor), section.bottomAnchor.constraint(equalTo: sectionHolder.bottomAnchor)
+            ])
+        }
+        sections[1].isHidden = true
+        sections[2].isHidden = true
+        let stack = column([header, tabs, sectionHolder], spacing: 20)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24), stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 14), stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            header.widthAnchor.constraint(equalTo: stack.widthAnchor), tabs.widthAnchor.constraint(equalTo: stack.widthAnchor), sectionHolder.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            sectionHolder.heightAnchor.constraint(greaterThanOrEqualToConstant: 280)
+        ])
+    }
+
+    @objc private func changeSection() {
+        for (index, section) in sections.enumerated() { section.isHidden = index != tabs.selectedSegment }
+    }
+
+    @objc private func reloadVocabulary() {
+        do {
+            let terms = try PersonalVocabulary.load()
+            vocabularyEditor.string = terms.joined(separator: "\n")
+            vocabularyStatus.stringValue = "\(terms.count) saved terms · used from your next recording"
+        } catch { vocabularyStatus.stringValue = error.localizedDescription }
+    }
+
+    @objc private func saveVocabulary() {
+        do {
+            let terms = try PersonalVocabulary.normalized(vocabularyEditor.string.components(separatedBy: .newlines))
+            try PersonalVocabulary.save(terms)
+            dictation.vocabularyDidChange()
+            reloadVocabulary()
+        } catch { vocabularyStatus.stringValue = error.localizedDescription }
+    }
+
+    @objc private func importVocabulary() {
+        importButton.isEnabled = false
+        vocabularyStatus.stringValue = "Reading local note titles…"
+        Task {
+            defer { importButton.isEnabled = true }
+            do {
+                let candidates = try await Task.detached(priority: .userInitiated) { try PersonalVocabulary.importCandidates() }.value
+                let merged = try PersonalVocabulary.normalized(vocabularyEditor.string.components(separatedBy: .newlines) + candidates)
+                vocabularyEditor.string = merged.joined(separator: "\n")
+                vocabularyStatus.stringValue = "\(merged.count) terms ready to review. Save to use them."
+            } catch { vocabularyStatus.stringValue = error.localizedDescription }
+        }
+    }
+
+    private func registerHotkey() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, pointer -> OSStatus in
+            guard let pointer else { return OSStatus(eventNotHandledErr) }
+            let owner = Unmanaged<AppDelegate>.fromOpaque(pointer).takeUnretainedValue()
+            MainActor.assumeIsolated { owner.toggle() }
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        guard installed == noErr else { hotkeyStatus = installed; return }
+        hotkeyStatus = RegisterEventHotKey(DictationShortcut.keyCode, DictationShortcut.modifiers, EventHotKeyID(signature: 0x4C464C57, id: 1), GetApplicationEventTarget(), 0, &hotkey)
+    }
+
+    private func refresh() {
+        let phase = dictation.session.phase
+        microphoneIndicator.update(isOn: dictation.microphoneIsOn, phase: phase, target: isPreview ? "Preview" : insertion.targetName)
+        if phase == .idle && previousPhase != .idle {
+            lastResultMessage = dictation.message
+            keys.reset()
+            microphoneIndicator.showFeedback(dictation.message, target: isPreview ? "Preview" : insertion.targetName)
+        }
+        previousPhase = phase
+        if !dictation.session.text.isEmpty { recoveredText = dictation.session.text }
+        transcript.string = dictation.session.phase == .idle ? recoveredText : dictation.session.text
+        transcript.textStorage?.addAttribute(.paragraphStyle, value: transcriptParagraph, range: NSRange(location: 0, length: (transcript.string as NSString).length))
+        emptyTranscript.isHidden = !transcript.string.isEmpty
+        toggleButton.title = phase == .recording ? "Finish dictation" : phase == .finishing ? "Finishing…" : "Test microphone…"
+        toggleButton.isEnabled = phase != .finishing
+        toggleItem.title = phase == .idle ? "Start dictation  ⌃⇧D" : "Finish dictation  ⌃⇧D"
+        toggleItem.isEnabled = phase != .finishing
+        cancelButton.isEnabled = phase != .idle
+        cancelButton.isHidden = phase == .idle
+        copyButton.isEnabled = !recoveredText.isEmpty
+        copyButton.bezelColor = copyButton.isEnabled ? accentColor : .controlColor
+        let copyInk: NSColor = copyButton.isEnabled ? .black : .disabledControlTextColor
+        copyButton.contentTintColor = copyInk
+        copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [copyInk]))
+        copyButton.image?.isTemplate = false
+        copyButton.attributedTitle = NSAttributedString(string: "Copy text", attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: copyButton.isEnabled ? NSColor.black : NSColor.disabledControlTextColor
+        ])
+        copyItem.isEnabled = copyButton.isEnabled
+        statusItem.button?.image = NSImage(systemSymbolName: dictation.microphoneIsOn ? "mic.fill" : "waveform", accessibilityDescription: dictation.microphoneIsOn ? "LocalFlow microphone on" : "LocalFlow microphone off")
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let access = AXIsProcessTrusted()
+        let ready = mic && access && dictation.modelIsReady && keys.isAvailable
+        let routineSetup = dictation.message.hasPrefix("Local model: ") || dictation.message == "Click Set up to prepare local dictation."
+        let emptyReady = phase == .idle && lastResultMessage == nil && routineSetup
+        status.stringValue = emptyReady ? (ready ? "Last dictation" : "Finish setup to dictate") : (phase == .idle ? lastResultMessage ?? dictation.message : dictation.message)
+        status.font = .systemFont(ofSize: emptyReady ? 12 : 15, weight: emptyReady ? .medium : .semibold)
+        status.textColor = emptyReady ? .secondaryLabelColor : .labelColor
+        destination.isHidden = emptyReady
+        let emptyCopy = NSMutableAttributedString(string: "Your words will appear here.", attributes: [.font: NSFont.systemFont(ofSize: 16, weight: .medium), .foregroundColor: NSColor.labelColor])
+        emptyCopy.append(NSAttributedString(string: "\n\n" + (ready ? "Hold Fn in the app you’re writing in." : "Open Setup to prepare local dictation.") + "\nThis is your recovery copy.", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]))
+        emptyTranscript.attributedStringValue = emptyCopy
+        readiness.stringValue = phase == .recording ? (dictation.microphoneIsOn ? "● Listening" : "Preparing…") : phase == .finishing ? "Finishing…" : ready ? "● Ready" : "Setup needed"
+        readiness.textColor = dictation.microphoneIsOn ? .systemRed : (phase == .idle && ready ? accentColor : .secondaryLabelColor)
+        modelState.stringValue = dictation.modelStatusMessage
+        modelButton.title = dictation.modelIsReady ? "Ready" : "Download…"
+        modelButton.isEnabled = !dictation.modelIsReady && phase == .idle
+        micButton.title = mic ? "Settings…" : "Allow…"
+        accessButton.title = access ? "Settings…" : "Enable…"
+        micState.stringValue = mic ? "Allowed" : "Permission needed"
+        accessState.stringValue = access ? "Allowed" : "Permission needed — text cannot be inserted yet"
+        keyState.stringValue = keys.isAvailable ? "Fn listener ready" : "Fn unavailable · enable Accessibility and refresh"
+        if hotkeyStatus != noErr { keyState.stringValue += " · backup shortcut unavailable (\(hotkeyStatus))" }
+        for field in [modelState, micState, accessState, keyState] { field.textColor = .secondaryLabelColor }
+        if (phase != .idle || lastResultMessage != nil) && isPreview {
+            destination.stringValue = "Microphone test · text stays in LocalFlow"
+        } else if (phase != .idle || lastResultMessage != nil), let target = insertion.targetName {
+            destination.stringValue = "Destination · \(target)"
+        } else {
+            destination.stringValue = "Click a text field in any app, then hold Fn."
+        }
+    }
+
+    @objc func toggle() {
+        if dictation.session.phase == .recording { dictation.stop(); return }
+        startDictation(preview: false)
+    }
+
+    private func startDictation(preview: Bool) {
+        guard dictation.session.phase == .idle else { return }
+        guard !insertion.busy else { notify("The previous paste is finishing. Try again in a moment."); return }
+        isPreview = preview
+        if !preview && !insertion.capture() { notify(insertion.captureMessage); return }
+        lastResultMessage = nil
+        if !preview { panel.orderOut(nil) }
+        dictation.start()
+        if dictation.session.phase == .idle { notify(dictation.message) }
+    }
+
+    private func notify(_ message: String) {
+        lastResultMessage = message
+        dictation.show(message)
+        microphoneIndicator.showFeedback(message, target: isPreview ? "Preview" : insertion.targetName)
+    }
+
+    @objc private func preview() {
+        if dictation.session.phase == .recording { dictation.stop(); return }
+        startDictation(preview: true)
+    }
+
+    @objc private func showWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        refresh()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    @objc private func cancel() { keys.reset(); dictation.cancel() }
+    @objc private func refreshSetup() { _ = keys.start(); dictation.refreshStatus(); refresh() }
+
+    @objc private func copyTranscript() {
+        insertion.restoreClipboardNow()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(recoveredText, forType: .string)
+        notify("Copied. Paste your words wherever you want.")
+    }
+
+    @objc private func downloadModel() {
+        let alert = NSAlert()
+        alert.messageText = "Download Apple’s local speech model?"
+        alert.informativeText = "macOS will download US-English speech assets. Allow several GB of free disk space. This uses your internet connection; transcription stays on your Mac."
+        alert.addButton(withTitle: "Download model")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            lastResultMessage = nil
+            dictation.downloadModel()
+        }
+    }
+
+    @objc private func allowMicrophone() {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in Task { @MainActor in self?.refreshSetup() } }
+        case .authorized: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+        default: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+        }
+    }
+
+    @objc private func allowAccessibility() {
+        if AXIsProcessTrusted() {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            return
+        }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        let trusted = AXIsProcessTrustedWithOptions(options)
+        if !trusted { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
+        notify(trusted ? "Accessibility is allowed." : "Enable LocalFlow in Privacy & Security → Accessibility. If an older entry is enabled, remove it and add the current Applications copy.")
+        refreshSetup()
+    }
+
+    @objc private func keyboardSettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!) }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    func windowWillClose(_ notification: Notification) {
+        if isPreview && dictation.session.phase != .idle { cancel() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        keys.stop()
+        dictation.suspend()
+        microphoneIndicator.panel.orderOut(nil)
+        insertion.restoreClipboardNow()
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        if let handler { RemoveEventHandler(handler) }
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+}
+
+@main
+enum LocalFlowMain {
+    @MainActor
+    static func main() {
+        if CommandLine.arguments.contains("--diagnostics") {
+            Task {
+                print("macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
+                print("DictationTranscriber US English supported: \(await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) != nil)")
+                print("Installed dictation locales: \(await DictationTranscriber.installedLocales.map(\.identifier))")
+                print("Personal vocabulary terms: \((try? PersonalVocabulary.load().count) ?? 0)")
+                print("Microphone authorization (0 undetermined, 1 restricted, 2 denied, 3 authorized): \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+                print("Accessibility trusted: \(AXIsProcessTrusted())")
+                print("No permissions requested, microphone opened, or assets downloaded.")
+                exit(0)
+            }
+            dispatchMain()
+        }
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
