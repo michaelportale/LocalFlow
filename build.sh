@@ -18,7 +18,12 @@ else
 fi
 cp Info.plist "$app/Contents/Info.plist"
 cp Resources/LocalFlow.icns Resources/LocalFlow.png "$app/Contents/Resources/"
-/usr/bin/codesign --force --sign - --identifier local.michael.LocalFlow "$app"
+# macOS ties Accessibility and Microphone grants to the code signature. An ad-hoc signature changes on every
+# build, so each rebuild silently invalidates the grant. A stable certificate keeps it across rebuilds.
+# Override with LOCALFLOW_SIGN_IDENTITY (use "-" for ad-hoc).
+identity=${LOCALFLOW_SIGN_IDENTITY:-$(/usr/bin/security find-identity -v -p codesigning | awk -F'"' '/Apple Development:/ {print $2; exit}')}
+/usr/bin/codesign --force --sign "${identity:--}" --identifier local.michael.LocalFlow "$app"
+printf 'Signed with: %s\n' "${identity:-ad-hoc (grants reset on every rebuild)}"
 /usr/bin/codesign --verify --strict "$app"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 printf 'Built %s/%s\n' "$PWD" "$app"

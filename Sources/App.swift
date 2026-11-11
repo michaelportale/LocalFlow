@@ -132,6 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSetup() }
         })
+        // System Settings posts this when the Accessibility list changes; trust updates shortly after.
+        observers.append(DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self?.refreshSetup() } }
+        })
         showWindow()
         dictation.refreshStatus()
         if CommandLine.arguments.contains("--smoke-test") {
@@ -819,7 +823,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         micButton.title = mic ? "Settings…" : "Allow…"
         accessButton.title = access ? "Settings…" : "Enable…"
         micState.stringValue = mic ? "Allowed" : "Permission needed"
-        accessState.stringValue = access ? "Allowed" : "Permission needed — text cannot be inserted yet"
+        accessState.stringValue = access ? "Allowed" : "Not allowed for this build. If LocalFlow is already switched on in Accessibility, select it, click −, then add /Applications/LocalFlow.app again."
         keyState.stringValue = keys.isAvailable ? "Fn listener ready" : "Fn unavailable · enable Accessibility and refresh"
         if hotkeyStatus != noErr { keyState.stringValue += " · backup shortcut unavailable (\(hotkeyStatus))" }
         for field in [modelState, micState, accessState, keyState] { field.textColor = .secondaryLabelColor }
@@ -986,6 +990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            DistributedNotificationCenter.default().removeObserver(observer)
         }
     }
 }
