@@ -31,6 +31,9 @@ struct IndicatorFeedback {
     var kind: Kind = .failure
 
     static func resolve(_ message: String, target: String? = nil) -> Self {
+        if message.hasPrefix("No accessible text field is focused") {
+            return Self(title: "Click a text field first", detail: "Mic stayed off", kind: .notice)
+        }
         switch message {
         case "Inserted transcript into the original text field.":
             return Self(title: target.map { "Inserted into \($0)" } ?? "Inserted", detail: "Mic off", duration: 1.2, kind: .success)
@@ -54,6 +57,11 @@ struct IndicatorFeedback {
              "Clipboard could not be preserved. Nothing inserted; use Copy text.",
              "Could not prepare paste. Use Copy text.", "Could not stage paste. Use Copy text.":
             return Self(title: "Couldn’t insert", detail: "Mic off · Copy text in LocalFlow")
+        case "LocalFlow’s window is in front. Click the text field you want, then press Fn again.":
+            return Self(title: "Click your text field first", detail: "LocalFlow was in front · Mic stayed off", kind: .notice)
+        case "Focus an editable text field in another app before dictating.",
+             "No editable text field is focused. Click where you want to type, then try again.":
+            return Self(title: "Click a text field first", detail: "Mic stayed off", kind: .notice)
         case "No speech recognized. Nothing was inserted.":
             return Self(title: "No speech detected", detail: "Mic off · Try again")
         case "Cancelled. Nothing was inserted. Any text remains here until your next recording.":

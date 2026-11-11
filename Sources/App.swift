@@ -137,7 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         observers.append(DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self?.refreshSetup() } }
         })
-        showWindow()
+        // Launching must not take focus from the app you're writing in; show the window only when setup needs you.
+        if !AXIsProcessTrusted() || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized || CommandLine.arguments.contains("--smoke-test") {
+            showWindow()
+        }
         dictation.refreshStatus()
         if CommandLine.arguments.contains("--smoke-test") {
             Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in

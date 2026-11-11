@@ -116,6 +116,7 @@ final class TextInsertion {
     /// Center of the captured field in Cocoa screen coordinates, used to show status on that display.
     private(set) var targetCenter: NSPoint?
     private(set) var captureMessage = "Focus an editable text field in another app before dictating."
+    static let localFlowInFront = "LocalFlow’s window is in front. Click the text field you want, then press Fn again."
     var onDelivery: ((String) -> Void)?
     /// Opt-in: after a confirmed insertion, watch only the inserted span for the user's fixes.
     var observeEdits: () -> Bool = { false }
@@ -205,8 +206,12 @@ final class TextInsertion {
             captureMessage = "Enable LocalFlow in System Settings → Privacy & Security → Accessibility, then focus a text field."
             return false
         }
-        guard let app = frontmostApplication(), app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+        guard let app = frontmostApplication() else {
             captureMessage = "Focus an editable text field in another app before dictating."
+            return false
+        }
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            captureMessage = Self.localFlowInFront
             return false
         }
         guard let field = focusedField(app.processIdentifier) else {
