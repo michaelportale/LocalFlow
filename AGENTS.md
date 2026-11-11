@@ -38,6 +38,7 @@ Run from the project root. Select checks based on the behavior changed.
 | Cleanup and corrections | `bash test-cleanup.sh` |
 | Finishing stage: deadline, cancellation, stale results | `bash test-finishing.sh` |
 | Native window rendering with stubs | `bash test-ui.sh` |
+| Indicator over a full-screen app (opt-in; briefly switches a Space) | `bash test-indicator-fullscreen.sh` |
 | Recognizer + cleanup on audio files, no microphone | `dist/LocalFlow.app/Contents/MacOS/LocalFlow --replay file.wav [--print-text]` |
 | Four-configuration benchmark | see README → Benchmark |
 | Compile and sign the local bundle | `bash build.sh` |

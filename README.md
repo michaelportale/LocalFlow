@@ -8,7 +8,7 @@ Personal, local dictation for this Mac. Source: `~/Projects/LocalFlow`. Installe
 2. **Hold Fn / Globe**, wait for the notch indicator to say **Mic on**, and speak.
 3. **Release Fn** to finish and insert there.
 
-For hands-free recording, tap Fn quickly (under 0.3 seconds), then tap again to finish. **Escape** cancels. **Control–Shift–D** remains a toggle fallback. Fn combinations such as Fn–arrow pass through; turning a held Fn into a combination cancels a recording started by that hold. A Fn press while already recording finishes it, including if that press is subsequently used in a combination.
+For hands-free recording, press **Fn–Space** (as in Wispr Flow) or tap Fn quickly (under 0.3 seconds); press Fn or Fn–Space again to finish. The space is never typed. The indicator then reads “Fn to finish”, and it appears on the display of the field you are dictating into, including over full-screen apps. **Escape** cancels. **Control–Shift–D** remains a toggle fallback. Fn combinations such as Fn–arrow pass through; turning a held Fn into a combination cancels a recording started by that hold. A Fn press while already recording finishes it, including if that press is subsequently used in a combination.
 
 LocalFlow keeps the selected recognizer warm while idle without opening the microphone. With Parakeet the model stays loaded (about 0.5 s to load from disk after launch); audio is buffered in memory while you speak and transcribed in one pass after release. With Apple Dictation one unused speech engine is prepared and used once; sleep, locking, and vocabulary changes discard that preparation. Immediate starts after launch or wake may still need to wait for preparation.
 
@@ -79,6 +79,7 @@ bash test-cleanup.sh
 bash test-finishing.sh
 bash test-ui.sh
 bash test-indicator.sh
+bash test-indicator-fullscreen.sh   # opt-in: briefly puts a disposable window in full screen
 bash verify-speech.sh
 bash build.sh
 dist/LocalFlow.app/Contents/MacOS/LocalFlow --replay some.wav --print-text   # shipped Parakeet + cleanup path, no microphone

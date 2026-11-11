@@ -89,6 +89,8 @@ final class TextInsertion {
     private let pasteboard: NSPasteboard
     private var reads = AccessibilityReadBatch()
     private(set) var targetName: String?
+    /// Center of the captured field in Cocoa screen coordinates, used to show status on that display.
+    private(set) var targetCenter: NSPoint?
     private(set) var captureMessage = "Focus an editable text field in another app before dictating."
     var onDelivery: ((String) -> Void)?
     var busy: Bool { pendingPaste.token != nil }
@@ -168,6 +170,7 @@ final class TextInsertion {
         targetField = nil
         selection = nil
         targetName = nil
+        targetCenter = nil
         reads.reset()
         guard isTrusted() else {
             captureMessage = "Enable LocalFlow in System Settings → Privacy & Security → Accessibility, then focus a text field."
@@ -205,8 +208,20 @@ final class TextInsertion {
         targetField = field
         selection = capturedSelection
         targetName = app.localizedName ?? "the focused app"
+        targetCenter = center(of: field)
         captureMessage = "Ready to insert into \(targetName!)."
         return true
+    }
+
+    private func center(of field: AXUIElement) -> NSPoint? {
+        var point = CGPoint.zero, size = CGSize.zero
+        guard let position = attribute(field, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+              AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              let extent = attribute(field, kAXSizeAttribute), CFGetTypeID(extent) == AXValueGetTypeID(),
+              AXValueGetValue(extent as! AXValue, .cgSize, &size),
+              let primary = NSScreen.screens.first else { return nil }
+        // Accessibility uses a top-left origin on the primary display; Cocoa uses bottom-left.
+        return NSPoint(x: point.x + size.width / 2, y: primary.frame.maxY - (point.y + size.height / 2))
     }
 
     private func validationMessage(pid: pid_t, original: AXUIElement) -> String? {

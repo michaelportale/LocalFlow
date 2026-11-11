@@ -5,6 +5,7 @@ enum DictationShortcut {
     static let label = "Fn / Globe"
     static let symbol = "🌐"
     static let fallbackLabel = "Control–Shift–D"
+    static let handsFreeLabel = "Fn–Space"
     static let keyCode = UInt32(kVK_ANSI_D)
     static let modifiers = UInt32(controlKey | shiftKey)
 }
@@ -14,12 +15,15 @@ struct DictationKeyGesture {
         case fn(down: Bool, otherModifiers: Bool)
         case otherKey, otherModifier
         case escape(down: Bool, otherModifiers: Bool = false)
+        case space(down: Bool, otherModifiers: Bool = false)
     }
     enum Action { case start, stop, cancel }
     struct Result {
         var action: Action? = nil
         var consume = false
         var replayFnDown = false
+        /// The session this press started continues without holding Fn.
+        var handsFree = false
     }
 
     private struct Press {
@@ -29,6 +33,7 @@ struct DictationKeyGesture {
     }
     private var press: Press?
     private var consumedEscape = false
+    private var consumedSpace = false
 
     mutating func handle(_ input: Input, at time: TimeInterval, isActive: Bool) -> Result {
         switch input {
@@ -45,8 +50,21 @@ struct DictationKeyGesture {
             defer { self.press = nil }
             if otherModifiers { return chord() }
             guard !press.chord else { return Result() }
-            let shouldStop = press.startedSession && isActive && time - press.began >= 0.3
-            return Result(action: shouldStop ? .stop : nil, consume: true)
+            let held = time - press.began >= 0.3
+            let shouldStop = press.startedSession && isActive && held
+            return Result(action: shouldStop ? .stop : nil, consume: true, handsFree: press.startedSession && isActive && !held)
+        case let .space(down, otherModifiers):
+            // Fn–Space: the recording this Fn press started keeps going hands-free; Fn or Fn–Space stops it.
+            if down, let current = press, !current.chord, !otherModifiers {
+                press?.startedSession = false
+                consumedSpace = true
+                return Result(consume: true, handsFree: current.startedSession && isActive)
+            }
+            if consumedSpace {
+                if !down { consumedSpace = false }
+                return Result(consume: true)
+            }
+            return chord()
         case .otherKey, .otherModifier:
             return chord()
         case let .escape(down, otherModifiers):
@@ -79,6 +97,7 @@ final class DictationKeyMonitor {
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onHandsFree: (() -> Void)?
     var isActive: () -> Bool = { false }
     var onAvailabilityChange: ((Bool) -> Void)?
     private(set) var isAvailable = false
@@ -153,6 +172,7 @@ final class DictationKeyMonitor {
         }
         let result = gesture.handle(input, at: time, isActive: projectedActive)
         if let action = result.action { enqueue(action) }
+        if result.handsFree { DispatchQueue.main.async { [weak self] in self?.onHandsFree?() } }
         return result
     }
 
@@ -220,6 +240,8 @@ final class DictationKeyMonitor {
             input = .otherModifier
         } else if (type == .keyDown || type == .keyUp) && event.getIntegerValueField(.keyboardEventKeycode) == 53 {
             input = .escape(down: type == .keyDown, otherModifiers: otherModifiers)
+        } else if (type == .keyDown || type == .keyUp) && event.getIntegerValueField(.keyboardEventKeycode) == 49 {
+            input = .space(down: type == .keyDown, otherModifiers: otherModifiers)
         } else {
             input = .otherKey
         }

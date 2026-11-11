@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var microphoneIndicator: MicrophoneIndicator!
     private var previousPhase: DictationSession.Phase = .idle
     private var isPreview = false
+    private var handsFree = false
     private var recoveredText = ""
     private var lastDelivery: DeliveredTranscript?
     private var cleanupConfig = TranscriptCleanup()
@@ -60,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         microphoneIndicator = MicrophoneIndicator()
+        microphoneIndicator.preferredScreen = { [weak self] in
+            guard let self, !self.isPreview, let center = self.insertion.targetCenter else { return nil }
+            return MicrophoneIndicator.screen(containing: center)
+        }
         buildWindow()
         buildMenu()
         UserDefaults.standard.register(defaults: [Self.cleanupDefaultsKey: true])
@@ -87,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keys.onStart = { [weak self] in self?.startDictation(preview: false) }
         keys.onStop = { [weak self] in self?.dictation.stop() }
         keys.onCancel = { [weak self] in self?.cancel() }
+        keys.onHandsFree = { [weak self] in self?.handsFree = true; self?.refresh() }
         keys.onAvailabilityChange = { [weak self] available in
             guard let self else { return }
             if !available && self.dictation.session.phase != .idle { self.cancel() }
@@ -286,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let instruction = column([
             label("Hold to speak.", size: 18, weight: .semibold),
             label("Release to insert into your text box.", size: 13, color: .secondaryLabelColor),
-            label("Tap for hands-free · Tap again to finish · Esc cancels", size: 11, color: .secondaryLabelColor)
+            label("Hands-free: Fn–Space or a quick Fn tap · Fn to finish · Esc cancels", size: 11, color: .secondaryLabelColor)
         ], spacing: 6)
         let shortcut = NSStackView(views: [keycap, instruction])
         shortcut.spacing = 16
@@ -447,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             setupRow("Fn / Globe key", detail: "If emoji or Apple Dictation opens, set “Press 🌐 key to” to Do Nothing.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
             cleanupToggleRow(),
             button("Refresh setup", #selector(refreshSetup)),
-            label("Backup shortcut: Control–Shift–D. Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
+            label("Hands-free: Fn–Space (Fn or Fn–Space finishes). Backup shortcut: Control–Shift–D. Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
             versionLabel
         ], spacing: 18)
         sections = [scrollableSection(dictationView, name: "dictationSection"), scrollableSection(vocabularyView, name: "vocabularySection"), scrollableSection(setup, name: "setupSection")]
@@ -585,7 +591,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func refresh() {
         let phase = dictation.session.phase
-        microphoneIndicator.update(isOn: dictation.microphoneIsOn, phase: phase, target: isPreview ? "Preview" : insertion.targetName)
+        let targetLabel = isPreview ? "Preview" : insertion.targetName
+        // Hands-free recordings say how to finish, since no key is being held.
+        let detail = handsFree && phase == .recording ? [targetLabel, "Fn to finish"].compactMap { $0 }.joined(separator: " · ") : targetLabel
+        microphoneIndicator.update(isOn: dictation.microphoneIsOn, phase: phase, target: detail)
         if phase == .idle && previousPhase != .idle {
             lastResultMessage = dictation.message
             keys.reset()
@@ -672,12 +681,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func toggle() {
         if dictation.session.phase == .recording { dictation.stop(); return }
         startDictation(preview: false)
+        // The menu item and Control–Shift–D are toggles, so the recording is hands-free.
+        if dictation.session.phase != .idle { handsFree = true; refresh() }
     }
 
     private func startDictation(preview: Bool) {
         guard dictation.session.phase == .idle else { return }
         guard !insertion.busy else { notify("The previous paste is finishing. Try again in a moment."); return }
         isPreview = preview
+        handsFree = false
         if !preview && !insertion.capture() { notify(insertion.captureMessage); return }
         lastResultMessage = nil
         lastDelivery = nil
