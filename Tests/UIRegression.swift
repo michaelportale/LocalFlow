@@ -8,6 +8,9 @@ final class Dictation {
     var onComplete: ((DeliveredTranscript) -> Void)?
     let finisher = TranscriptFinisher()
     var releasedAt: ContinuousClock.Instant?
+    var keepsAudio: () -> Bool = { false }
+    var lastAudio: [Float]?
+    var lastRecognitionMs: Double?
     var message = "Local model: ready · Microphone: allowed\nAutomatic insertion: allowed"
     var microphoneIsOn = false
     var modelIsReady = true

@@ -13,7 +13,8 @@ LocalFlow is a native macOS dictation utility written in Swift and AppKit. It ta
 | Transcript cleanup between recognition and paste | [Cleanup.swift](Sources/Cleanup.swift), [Finishing.swift](Sources/Finishing.swift) |
 | Shortcut and recording indicator | [Shortcut.swift](Sources/Shortcut.swift), [MicrophoneIndicator.swift](Sources/MicrophoneIndicator.swift) |
 | Destination checks and paste delivery | [TextInsertion.swift](Sources/TextInsertion.swift) |
-| Personal vocabulary and explicit corrections | [Vocabulary.swift](Sources/Vocabulary.swift), [Corrections.swift](Sources/Corrections.swift) |
+| Personal vocabulary, corrections, name boosting guard | [Vocabulary.swift](Sources/Vocabulary.swift), [Corrections.swift](Sources/Corrections.swift) |
+| Opt-in evaluation archive and learning from fixes | [DictationArchive.swift](Sources/DictationArchive.swift), [EditLearning.swift](Sources/EditLearning.swift) |
 | Replay benchmark | [bench/](bench) — see the README's Benchmark section |
 
 ## Behavior to preserve
@@ -22,6 +23,7 @@ LocalFlow is a native macOS dictation utility written in Swift and AppKit. It ta
 - Keep shortcut dictation from stealing focus. Revalidate the captured destination before pasting, respect protected fields, and preserve clipboard ownership. Cancellation and stale results must never paste. Never synthesize Return or Send.
 - Keep transcripts recoverable when delivery fails. Distinguish confirmed insertion from an attempted paste.
 - Cleanup only deletes or rearranges the speaker's words, except explicit user corrections and vocabulary spellings. It runs while the session is finishing, so Escape cancels it; the raw transcript stays available through Copy original. Ambiguous corrections stay as spoken.
+- Keeping dictations, re-reading a field after paste, and model downloads are opt-in with confirmation. Kept dictations are deleted once a round consumes them (`bench/round.py close`), after 30 days, or oldest-first above 500 MB.
 - Evaluate recognition and formatting changes with representative real speech and release-to-insertion timing. Never tune on `wispr-holdout` or `h*` recordings; they are the final evaluation set. Check that edits preserve instructions, negation, names, numbers, and code. The synthetic speech smoke test establishes basic operation.
 
 ## Build and verify
@@ -35,7 +37,8 @@ Run from the project root. Select checks based on the behavior changed.
 | Vocabulary | `bash test-vocabulary.sh` |
 | Insertion logic | `bash test-insertion.sh` |
 | Speech preparation | `bash test-preparation.sh` |
-| Cleanup and corrections | `bash test-cleanup.sh` |
+| Cleanup, corrections, boost guard | `bash test-cleanup.sh` |
+| Evaluation archive retention and edit learning | `bash test-archive.sh` |
 | Finishing stage: deadline, cancellation, stale results | `bash test-finishing.sh` |
 | Native window rendering with stubs | `bash test-ui.sh` |
 | Indicator over a full-screen app (opt-in; briefly switches a Space) | `bash test-indicator-fullscreen.sh` |

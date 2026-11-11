@@ -42,6 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let correctionsStatus = NSTextField(wrappingLabelWithString: "")
     private var cleanupToggle: NSButton!
     private static let cleanupDefaultsKey = "cleanupEnabled"
+    private static let learnDefaultsKey = "learnFromEdits"
+    private var archive = DictationArchive()
+    private var archiveID: String?
+    private var archiveToggle: NSButton!
+    private var boostToggle: NSButton!
+    private var boostDownload: NSButton!
+    private var learnToggle: NSButton!
+    private let archiveStatus = NSTextField(wrappingLabelWithString: "")
+    private let suggestionsStatus = NSTextField(wrappingLabelWithString: "")
+    private var suggestionsButtons: NSStackView!
     private var sections: [NSView] = []
     private var tabs: NSSegmentedControl!
     private let readiness = NSTextField(labelWithString: "Checking setup…")
@@ -67,7 +77,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         buildWindow()
         buildMenu()
-        UserDefaults.standard.register(defaults: [Self.cleanupDefaultsKey: true])
+        UserDefaults.standard.register(defaults: [Self.cleanupDefaultsKey: true, DictationArchive.enabledKey: false, Self.learnDefaultsKey: false,
+                                                  ParakeetEngine.boostDefaultsKey: true])
+        dictation.keepsAudio = { UserDefaults.standard.bool(forKey: DictationArchive.enabledKey) }
+        insertion.observeEdits = { UserDefaults.standard.bool(forKey: Self.learnDefaultsKey) }
+        insertion.onEditsSettled = { [weak self] delivered, edited in self?.learn(delivered: delivered, edited: edited) }
+        _ = try? archive.prune()
         reloadVocabulary()
         reloadCorrections()
         dictation.finisher.cleanup = { [weak self] in self?.cleanupConfig ?? TranscriptCleanup() }
@@ -77,15 +92,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             self.lastDelivery = delivered
             let result = self.isPreview ? "Preview ready. Copy it, or use Fn from another app to insert directly." : self.insertion.insert(delivered.text)
+            var pasteMs: Double?
             if let released = self.dictation.releasedAt {
-                timingLog.log("release_to_paste_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) preview=\(self.isPreview, privacy: .public)")
+                pasteMs = TranscriptFinisher.milliseconds(released.duration(to: .now))
+                timingLog.log("release_to_paste_ms=\(pasteMs!, privacy: .public) preview=\(self.isPreview, privacy: .public)")
             }
+            self.saveToArchive(delivered, outcome: result, pasteMs: pasteMs)
             self.notify(result)
         }
         insertion.onDelivery = { [weak self] result in
             if let released = self?.dictation.releasedAt {
                 timingLog.log("release_to_delivery_check_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) confirmed=\(result.hasPrefix("Inserted"), privacy: .public)")
             }
+            if let self, let id = self.archiveID { try? self.archive.update(id) { $0.outcome = result } }
             self?.notify(result)
         }
         keys.isActive = { [weak self] in self?.dictation.session.phase != .idle }
@@ -434,7 +453,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             divider(),
             label("Corrections", size: 15, weight: .semibold),
             label("When a word keeps coming out wrong, add what you see and what you meant: kuba -> Mukuba. Applied after recognition, whole phrases only. Single everyday words are refused so normal text is never rewritten.", size: 12, color: .secondaryLabelColor),
-            correctionsScroll, correctionControls, correctionsStatus
+            correctionsScroll, correctionControls, correctionsStatus,
+            suggestionsRow()
         ], spacing: 16)
         modelButton = button("Download…", #selector(downloadModel))
         micButton = button("Allow…", #selector(allowMicrophone))
@@ -447,11 +467,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             label("Ready when you are.", size: 20, weight: .semibold),
             label("Check access, then keep writing in your own app.", size: 13, color: .secondaryLabelColor),
             recognizerRow(),
+            boostRow(),
             setupRow("Local speech model", detail: "The selected recognizer's model on this Mac.", state: modelState, button: modelButton),
             setupRow("Microphone", detail: "Records only when you start dictation.", state: micState, button: micButton),
             setupRow("Insert into your apps", detail: "Accessibility enables insertion and Fn control.", state: accessState, button: accessButton),
             setupRow("Fn / Globe key", detail: "If emoji or Apple Dictation opens, set “Press 🌐 key to” to Do Nothing.", state: keyState, button: button("Keyboard…", #selector(keyboardSettings))),
             cleanupToggleRow(),
+            archiveRow(),
             button("Refresh setup", #selector(refreshSetup)),
             label("Hands-free: Fn–Space (Fn or Fn–Space finishes). Backup shortcut: Control–Shift–D. Microphone testing works without Accessibility. No account or cloud transcription.", size: 11, color: .secondaryLabelColor),
             versionLabel
@@ -493,7 +515,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func rebuildCleanup() {
-        cleanupConfig = TranscriptCleanup(rules: (try? CorrectionRules.load()) ?? [], terms: (try? PersonalVocabulary.load()) ?? [])
+        let rules = (try? CorrectionRules.load()) ?? []
+        // What you corrected to is vocabulary too: near-misses of it are repaired like any saved name.
+        var terms = (try? PersonalVocabulary.load()) ?? []
+        for written in rules.map(\.written) where !terms.contains(where: { $0.caseInsensitiveCompare(written) == .orderedSame }) { terms.append(written) }
+        cleanupConfig = TranscriptCleanup(rules: rules, terms: terms)
+        let boost = UserDefaults.standard.bool(forKey: ParakeetEngine.boostDefaultsKey) ? terms : []
+        Task { await ParakeetEngine.shared.setBoostTerms(boost) }
     }
 
     private func reloadCorrections() {
@@ -518,6 +546,148 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             reloadCorrections()
             if !undone { correctionsStatus.stringValue = "Nothing to undo. Only the most recent save can be undone." }
         } catch { correctionsStatus.stringValue = error.localizedDescription }
+    }
+
+    // MARK: Evaluation archive and learning from edits (both opt-in)
+
+    private func boostRow() -> NSView {
+        boostToggle = NSButton(checkboxWithTitle: "Boost my names and terms in Parakeet", target: self, action: #selector(toggleBoost))
+        boostToggle.identifier = NSUserInterfaceItemIdentifier("boostToggle")
+        boostToggle.state = UserDefaults.standard.bool(forKey: ParakeetEngine.boostDefaultsKey) ? .on : .off
+        boostDownload = button("Download booster…", #selector(downloadBooster))
+        boostDownload.isHidden = ParakeetEngine.isBoosterInstalled || !ParakeetEngine.isAvailable
+        return column([boostToggle,
+                       label("Listens for your vocabulary and corrected names with a second small on-device model (Parakeet CTC 110M, about 100 MB). Only close matches to a name are replaced; everyday words never are.", size: 11, color: .secondaryLabelColor),
+                       boostDownload], spacing: 6)
+    }
+
+    @objc private func toggleBoost() {
+        UserDefaults.standard.set(boostToggle.state == .on, forKey: ParakeetEngine.boostDefaultsKey)
+        rebuildCleanup()
+    }
+
+    @objc private func downloadBooster() {
+        let alert = NSAlert()
+        alert.messageText = "Download the name booster?"
+        alert.informativeText = "LocalFlow will download Parakeet CTC 110M (about 100 MB) from Hugging Face into Application Support/FluidAudio. It runs on this Mac and works offline afterwards."
+        alert.addButton(withTitle: "Download")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        boostDownload.isEnabled = false
+        notify("Downloading the name booster…")
+        Task {
+            do {
+                try await ParakeetEngine.downloadBooster()
+                boostDownload.isHidden = ParakeetEngine.isBoosterInstalled
+                rebuildCleanup()
+                notify("Name booster ready.")
+            } catch { notify("Booster download failed: \(error.localizedDescription)") }
+            boostDownload.isEnabled = true
+        }
+    }
+
+    private func saveToArchive(_ delivered: DeliveredTranscript, outcome: String, pasteMs: Double?) {
+        archiveID = nil
+        guard UserDefaults.standard.bool(forKey: DictationArchive.enabledKey), let audio = dictation.lastAudio, !audio.isEmpty else { return }
+        let id = DictationArchive.makeID()
+        let entry = DictationArchive.Entry(id: id, created: Date(), split: DictationArchive.split(for: id), duration: Double(audio.count) / 16_000,
+                                           recognizer: RecognizerChoice.current.rawValue, cleanupVersion: TranscriptCleanup.version,
+                                           app: isPreview ? "Preview" : insertion.targetName, raw: delivered.raw, delivered: delivered.text,
+                                           edits: delivered.edits.map(\.description), recognitionMs: dictation.lastRecognitionMs,
+                                           releaseToPasteMs: pasteMs, outcome: outcome, edited: nil)
+        do {
+            try archive.save(entry, samples: audio)
+            archiveID = id
+        } catch { archiveStatus.stringValue = "Could not save the dictation: \(error.localizedDescription)" }
+        refreshArchiveStatus()
+    }
+
+    private func learn(delivered: String, edited: String) {
+        if let id = archiveID { try? archive.update(id) { $0.edited = edited } }
+        guard UserDefaults.standard.bool(forKey: Self.learnDefaultsKey) else { return }
+        let found = CorrectionSuggestions.derive(delivered: delivered, edited: edited)
+        guard !found.isEmpty else { return }
+        try? CorrectionSuggestions.record(found, existing: (try? CorrectionRules.load()) ?? [])
+        refreshSuggestions()
+    }
+
+    private func archiveRow() -> NSView {
+        archiveToggle = NSButton(checkboxWithTitle: "Keep dictations on this Mac to measure and improve LocalFlow", target: self, action: #selector(toggleArchive))
+        archiveToggle.identifier = NSUserInterfaceItemIdentifier("archiveToggle")
+        archiveToggle.state = UserDefaults.standard.bool(forKey: DictationArchive.enabledKey) ? .on : .off
+        learnToggle = NSButton(checkboxWithTitle: "Learn from my fixes: suggest corrections when I edit inserted text", target: self, action: #selector(toggleLearning))
+        learnToggle.identifier = NSUserInterfaceItemIdentifier("learnToggle")
+        learnToggle.state = UserDefaults.standard.bool(forKey: Self.learnDefaultsKey) ? .on : .off
+        archiveStatus.font = .systemFont(ofSize: 11)
+        archiveStatus.textColor = .secondaryLabelColor
+        let deleteButton = button("Delete kept dictations", #selector(deleteArchive))
+        refreshArchiveStatus()
+        return column([archiveToggle,
+                       label("Saves each finished dictation's audio and text in Application Support/LocalFlow/Evaluation (owner-only). Each one is deleted once a review round has used it, after 30 days unreviewed, or oldest-first above 500 MB.", size: 11, color: .secondaryLabelColor),
+                       archiveStatus, deleteButton, learnToggle,
+                       label("After a confirmed insertion, LocalFlow re-reads only the inserted text in that field for up to 90 seconds. Name fixes become suggestions in Vocabulary; nothing changes until you save them.", size: 11, color: .secondaryLabelColor)], spacing: 6)
+    }
+
+    private func refreshArchiveStatus() {
+        let usage = archive.usage()
+        archiveStatus.stringValue = usage.count == 0 ? "No dictations kept." :
+            "\(usage.count) kept · \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file)) · \(usage.unreviewedHoldout) held out for the next review" +
+            (usage.unreviewedHoldout >= 25 ? " — a review round is due" : "")
+    }
+
+    @objc private func toggleArchive() {
+        if archiveToggle.state == .on {
+            let alert = NSAlert()
+            alert.messageText = "Keep dictations for evaluation?"
+            alert.informativeText = "LocalFlow will save the audio and text of each finished dictation on this Mac only. Cancelled dictations are never kept. You can delete them at any time."
+            alert.addButton(withTitle: "Keep dictations")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() != .alertFirstButtonReturn { archiveToggle.state = .off; return }
+        }
+        UserDefaults.standard.set(archiveToggle.state == .on, forKey: DictationArchive.enabledKey)
+        refreshArchiveStatus()
+    }
+
+    @objc private func toggleLearning() {
+        UserDefaults.standard.set(learnToggle.state == .on, forKey: Self.learnDefaultsKey)
+    }
+
+    @objc private func deleteArchive() {
+        do { try archive.deleteAll(); archiveID = nil } catch { archiveStatus.stringValue = error.localizedDescription; return }
+        refreshArchiveStatus()
+    }
+
+    private func suggestionsRow() -> NSView {
+        suggestionsStatus.font = .systemFont(ofSize: 12)
+        suggestionsStatus.textColor = .secondaryLabelColor
+        suggestionsButtons = NSStackView(views: [button("Review suggestions", #selector(reviewSuggestions)), button("Dismiss", #selector(dismissSuggestions))])
+        suggestionsButtons.spacing = 8
+        refreshSuggestions()
+        return column([suggestionsStatus, suggestionsButtons], spacing: 8)
+    }
+
+    private func refreshSuggestions() {
+        let suggestions = CorrectionSuggestions.load()
+        suggestionsButtons?.isHidden = suggestions.isEmpty
+        suggestionsStatus.stringValue = suggestions.isEmpty ? "" : "Suggested from your fixes: " +
+            suggestions.prefix(4).map { "\($0.rule.heard) → \($0.rule.written)" + ($0.count > 1 ? " ×\($0.count)" : "") }.joined(separator: " · ") +
+            (suggestions.count > 4 ? " · +\(suggestions.count - 4) more" : "")
+    }
+
+    /// Moves suggestions into the corrections editor for review; they apply only after Save corrections.
+    @objc private func reviewSuggestions() {
+        let lines = CorrectionSuggestions.load().map(\.rule.line)
+        guard !lines.isEmpty else { return }
+        let existing = correctionsEditor.string.trimmingCharacters(in: .newlines)
+        correctionsEditor.string = ([existing].filter { !$0.isEmpty } + lines).joined(separator: "\n")
+        try? CorrectionSuggestions.save([])
+        refreshSuggestions()
+        correctionsStatus.stringValue = "Suggestions added below your corrections. Edit or delete any line, then Save corrections."
+    }
+
+    @objc private func dismissSuggestions() {
+        try? CorrectionSuggestions.save([])
+        refreshSuggestions()
     }
 
     private func cleanupToggleRow() -> NSView {
@@ -846,6 +1016,9 @@ enum LocalFlowMain {
                     let finisher = TranscriptFinisher(cleanup: { cleanup })
                     let loadStart = ContinuousClock.now
                     await ParakeetEngine.shared.prepare()
+                    if UserDefaults.standard.bool(forKey: ParakeetEngine.boostDefaultsKey) || UserDefaults.standard.object(forKey: ParakeetEngine.boostDefaultsKey) == nil {
+                        await ParakeetEngine.shared.setBoostTerms((try? PersonalVocabulary.load()) ?? [])
+                    }
                     print("parakeet installed=\(ParakeetEngine.isInstalled) load_ms=\(Int(TranscriptFinisher.milliseconds(loadStart.duration(to: .now))))")
                     for file in files {
                         let audio = try AVAudioFile(forReading: URL(fileURLWithPath: file))

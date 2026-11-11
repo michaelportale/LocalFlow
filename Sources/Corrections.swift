@@ -118,7 +118,14 @@ enum OrdinaryWords {
         return set
     }()
     static func contains(_ word: String) -> Bool {
-        let w = word.lowercased()
+        var w = word.lowercased().replacingOccurrences(of: "’", with: "'")
+        // Contractions and possessives are ordinary when their base is: "who's", "don't", "we'll".
+        if let apostrophe = w.firstIndex(of: "'") {
+            let base = String(w[..<apostrophe])
+            if ["who", "what", "it", "that", "there", "here", "he", "she", "they", "we", "you", "i", "let", "do", "does", "did", "is", "are", "was", "were",
+                "has", "have", "had", "can", "could", "would", "should", "will", "wo", "ca", "ai", "is", "how", "where", "when", "why"].contains(base) { return true }
+            w = base
+        }
         return words.contains(w) || (w.hasSuffix("s") && words.contains(String(w.dropLast())))
     }
 }
@@ -206,6 +213,71 @@ struct NameTerm {
             }
         }
         return a.isEmpty ? b.count : row[b.count]
+    }
+}
+
+/// Decides whether an acoustic vocabulary-boost replacement (FluidAudio CTC rescoring) is safe for dictation.
+/// The rescorer proposes, this guard disposes: ordinary words are only replaced as part of a close name match,
+/// words that are themselves in the user's vocabulary are never replaced, and spans must line up word for word.
+enum BoostGuard {
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let longest = max(a.count, b.count)
+        return longest == 0 ? 1 : 1 - Double(NameTerm.distance(a, b)) / Double(longest)
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }.filter { !$0.isEmpty }
+    }
+
+    static func accept(original: String, replacement: String, vocabularyWords: Set<String>, isOrdinaryWord: (String) -> Bool = OrdinaryWords.contains) -> Bool {
+        let o = words(original), t = words(replacement)
+        // Paths and file names are spelled by cleanup, not by acoustics; names like "McMillan" are fine.
+        let pathLike = { (s: String) in s.contains(where: { "./_\\".contains($0) && s.last != $0 }) }
+        guard !o.isEmpty, !t.isEmpty, o != t, !pathLike(original.trimmingCharacters(in: .punctuationCharacters)), !pathLike(replacement),
+              !o.contains(where: { vocabularyWords.contains($0) && !t.contains($0) }) else { return false }
+        if o.count == t.count {
+            var close = true, loose: [Double] = [], strong = zip(o, t).contains { $0 == $1 && !isOrdinaryWord($0) }
+            for (heard, term) in zip(o, t) where heard != term {
+                let score = similarity(heard, term)
+                if isOrdinaryWord(heard) {
+                    guard score >= 0.75 else { return false }
+                    continue
+                }
+                if score >= 0.8 { strong = true }
+                if score < 0.4 || (heard.first != term.first && score < 0.6) { close = false }
+                loose.append(score)
+            }
+            // Every misheard word looks like its name word, or one word is a near-exact anchor and the rest are plausible.
+            // A lone ordinary word ("tape" → "Tate") is never enough evidence on its own.
+            guard !loose.isEmpty || strong else { return false }
+            return close ? (!loose.isEmpty || strong) : (strong && o.count > 1 && loose.allSatisfy { $0 >= 0.3 })
+        }
+        // A spoken compound: "local flow" → "LocalFlow", "real inbox" → "ReelInbox".
+        // Two everyday words ("open gym") are indistinguishable from ordinary speech; leave those to explicit corrections.
+        guard t.count == 1, o.count == 2, !o.allSatisfy(isOrdinaryWord) else { return false }
+        return similarity(o.joined(), t[0]) >= 0.85
+    }
+
+    /// Applies accepted replacements in order, each to its first remaining whole-phrase occurrence.
+    static func apply(_ replacements: [(original: String, replacement: String)], to text: String) -> String {
+        var result = text, searchFrom = result.startIndex
+        for (original, replacement) in replacements {
+            let phrase = original.trimmingCharacters(in: .whitespaces)
+            var start = searchFrom, found: Range<String.Index>?
+            while !phrase.isEmpty, let range = result.range(of: phrase, range: start..<result.endIndex) {
+                let before = range.lowerBound == result.startIndex || !result[result.index(before: range.lowerBound)].isLetter
+                let after = range.upperBound == result.endIndex || !result[range.upperBound].isLetter
+                if before && after { found = range; break }
+                start = result.index(after: range.lowerBound)
+            }
+            guard let range = found else { continue }
+            // Keep the punctuation the recognizer attached to the replaced words.
+            let trailing = String(phrase.reversed().prefix { $0.isPunctuation }.reversed())
+            let core = replacement.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+            result.replaceSubrange(range, with: core + trailing)
+            searchFrom = result.index(range.lowerBound, offsetBy: (core + trailing).count, limitedBy: result.endIndex) ?? result.endIndex
+        }
+        return result
     }
 }
 

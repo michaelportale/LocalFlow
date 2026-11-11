@@ -101,6 +101,25 @@ enum CleanupChecks {
         expect("Tank bell is fine.", "Tank bell is fine.", "no anchor means no fuzzy match", names)
         expect("Carnell paste.", "Carnell paste.", "different first letter is not a near miss", names)
 
+        // Acoustic boost proposals pass only through the guard.
+        let dictionary: Set<String> = ["example", "have", "edit", "and", "got", "drone", "super", "apartment", "who's", "tape", "open", "gym", "one", "deal", "like", "cage", "code", "real", "inbox", "local", "flow", "league", "you", "dynasty", "thomas", "on", "parker"]
+        let ordinaryWord: (String) -> Bool = { dictionary.contains($0) }
+        let vocabWords: Set<String> = ["parker", "washington", "jalen", "mcmillan", "jaylen", "waddle", "carnell", "tate"]
+        func boost(_ original: String, _ replacement: String) -> Bool { BoostGuard.accept(original: original, replacement: replacement, vocabularyWords: vocabWords, isOrdinaryWord: ordinaryWord) }
+        for (o, r) in [("Sataro Macmillan", "Tetairoa McMillan"), ("Quinchin", "Quinshon"), ("Roma Dunze.", "Rome Odunze"), ("Kamani", "Kimani"),
+                       ("Bedit", "BetIt")] {
+            check(boost(o, r), "boost accepts a close name match: \(o) → \(r)")
+        }
+        for (o, r) in [("example,", "Sam"), ("have", "Irving"), ("edit", "BetIt"), ("And", "Sam"), ("got", "Jordyn"), ("drone", "Jonah"), ("super", "Sleeper"),
+                       ("apartment.", "Parakeet."), ("Parker", "Parakeet"), ("Jalen", "Jaylen"), ("who's", "WHOOP's"), ("tape.", "Tate."), ("open gym", "openGym"),
+                       ("one deal", "Tank Dell"), ("Thomas on", "Robinson"), ("dynasty. You", "Dynasty GM"), ("Ramondre. You know,", "Rhamondre Stevenson"),
+                       ("like cage", "Nick Cage"), ("code", "Codex"), ("bashbuild.sh", "build.sh"), ("League?", "GM?"),
+                       ("local flow", "LocalFlow"), ("real inbox", "ReelInbox")] {
+            check(!boost(o, r), "boost rejects an ordinary-word or misaligned replacement: \(o) → \(r)")
+        }
+        check(BoostGuard.apply([("Roma Dunze.", "Rome Odunze"), ("Kamani", "Kimani")], to: "Roma Dunze. And Kamani too.") == "Rome Odunze. And Kimani too.", "accepted boosts keep punctuation")
+        check(BoostGuard.apply([("on", "Ron")], to: "Done on time.") == "Done Ron time.", "boosts replace whole words only")
+
         let edits = vocab.clean("Um, run test dash insertion dot sh.").edits
         check(edits.map(\.kind) == [.term, .filler], "edits are recorded for review: \(edits)")
 
@@ -139,6 +158,9 @@ enum CleanupChecks {
         rejects("a failed save keeps the existing file") { try CorrectionRules.save(["lake -> Lakewood"], to: file, isOrdinaryWord: { _ in true }) }
         check(try CorrectionRules.load(from: file).count == 1, "failed save did not change rules")
         check(OrdinaryWords.contains("lake") && OrdinaryWords.contains("sleepers") && !OrdinaryWords.contains("mukuba"), "system word list protects ordinary words")
+        check(OrdinaryWords.contains("who's") && OrdinaryWords.contains("don’t") && OrdinaryWords.contains("team's"), "contractions and possessives of ordinary words are ordinary")
+        check(!BoostGuard.accept(original: "who's", replacement: "WHOOP's", vocabularyWords: []), "a contraction is never boosted into a name")
+        check(BoostGuard.accept(original: "Carnell tape.", replacement: "Carnell Tate", vocabularyWords: ["carnell", "tate"]), "an anchored near-miss name is boosted")
 
         print("PASS: \(checks) cleanup and correction checks; no speech model or personal data opened")
     }

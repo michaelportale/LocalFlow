@@ -74,7 +74,7 @@ do {
     }
 }
 let options = parsedOptions
-guard ["apple", "parakeet", "parakeet-stream"].contains(options.backend) else {
+guard ["apple", "parakeet", "parakeet-stream", "parakeet-vocab", "parakeet-boost"].contains(options.backend) else {
     fail("usage: recognition-replay --backend apple|parakeet|parakeet-stream [--sets synthetic,wispr-dev] [--pace 1.0] --out FILE.jsonl [--clips a,b] [--allow-download]")
 }
 guard !options.out.isEmpty else { fail("--out is required") }
@@ -329,6 +329,29 @@ func parakeetLoadModels() async throws -> (AsrModels, downloaded: Bool) {
     return (models, true)
 }
 
+/// CTC vocabulary boosting (FluidAudio VocabularyBoostingSession, Parakeet CTC 110M) with the dictation-safe
+/// thresholds FluidAudio recommends (#967): cbw 0, minSimilarity 0.7.
+func makeBoostingSession() async throws -> VocabularyBoostingSession {
+    let ctcDir = CtcModels.defaultCacheDirectory(for: .ctc110m)
+    let models: CtcModels
+    if FileManager.default.fileExists(atPath: ctcDir.appendingPathComponent("AudioEncoder.mlmodelc").path) {
+        models = try await CtcModels.load(from: ctcDir, variant: .ctc110m)
+    } else {
+        guard options.allowDownload else { fail("Parakeet CTC 110M not present at \(ctcDir.path); rerun with --allow-download") }
+        ModelHub.offlineMode = false
+        models = try await CtcModels.downloadAndLoad(variant: .ctc110m)
+        ModelHub.offlineMode = true
+    }
+    let terms = loadVocabulary().map { CustomVocabularyTerm(text: $0) }
+    meta["ctc_model_directory"] = ctcDir.path
+    meta["ctc_model_disk_mb"] = directorySizeMB(ctcDir)
+    meta["vocab_terms"] = terms.count
+    return try await VocabularyBoostingSession(vocabulary: CustomVocabularyContext(terms: terms), ctcModels: models,
+                                               thresholds: options.backend == "parakeet-boost" || ProcessInfo.processInfo.environment["BOOST"] == "recall" ? .default : .init(cbw: 0, minSimilarity: 0.7))
+}
+var boosting: VocabularyBoostingSession?
+let boostVocabularyWords = Set(loadVocabulary().flatMap { $0.lowercased().split(separator: " ").map(String.init) })
+
 func parakeetBatchRun(_ manager: AsrManager, clip: Clip) async -> ClipResult {
     var result = ClipResult(clip: clip)
     do {
@@ -344,6 +367,19 @@ func parakeetBatchRun(_ manager: AsrManager, clip: Clip) async -> ClipResult {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let asr = try await manager.transcribe(captured, decoderState: &state)
         result.text = asr.text
+        if let boosting, let timings = asr.tokenTimings,
+           let rescored = await boosting.rescore(text: asr.text, tokenTimings: timings, audioSamples: captured), rescored.wasModified {
+            if options.backend == "parakeet-boost" {
+                // The app's BoostGuard decides which acoustic proposals are safe; apply only those.
+                let accepted = rescored.replacements.filter { $0.shouldReplace }.compactMap { r -> (original: String, replacement: String)? in
+                    guard let replacement = r.replacementWord, BoostGuard.accept(original: r.originalWord, replacement: replacement, vocabularyWords: boostVocabularyWords) else { return nil }
+                    return (r.originalWord, replacement)
+                }
+                result.text = BoostGuard.apply(accepted, to: asr.text)
+            } else {
+                result.text = rescored.text
+            }
+        }
         result.releaseToResultMs = ms(since: release)
     } catch {
         result.error = String(describing: error)
@@ -450,7 +486,7 @@ case "apple":
         log("FATAL \(error)")
     }
 
-case "parakeet", "parakeet-stream":
+case "parakeet", "parakeet-stream", "parakeet-vocab", "parakeet-boost":
     meta["versions"] = ["FluidAudio": "0.18.2", "model": "FluidInference/parakeet-tdt-0.6b-v2-coreml (AsrModelVersion.v2)"]
     meta["model_directory"] = parakeetDir.path
     do {
@@ -482,7 +518,8 @@ case "parakeet", "parakeet-stream":
         meta["warm_prepare_ms"] = ms(since: warmStart)
         await manager2.cleanup()
         for clip in clips {
-            if options.backend == "parakeet" {
+            if options.backend.hasPrefix("parakeet-") && options.backend != "parakeet-stream" && boosting == nil { boosting = try await makeBoostingSession() }
+            if options.backend == "parakeet" || options.backend == "parakeet-vocab" || options.backend == "parakeet-boost" {
                 emit(await parakeetBatchRun(manager, clip: clip))
             } else {
                 emit(await parakeetStreamRun(models, clip: clip))

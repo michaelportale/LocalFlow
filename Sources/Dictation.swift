@@ -22,6 +22,11 @@ final class Dictation {
     /// Parakeet recordings buffer samples here; Apple recordings stream into `input`.
     private var samples: SampleBuffer?
     private var audioSink: ((AVAudioPCMBuffer) -> Bool)?
+    /// Opt-in evaluation archive: keep this recording's 16 kHz audio until the app has saved it.
+    var keepsAudio: () -> Bool = { false }
+    private var archiveSamples: SampleBuffer?
+    private(set) var lastAudio: [Float]?
+    private(set) var lastRecognitionMs: Double?
     private var usesParakeet: Bool { RecognizerChoice.current == .parakeet }
     private var setupInProgress = false
     private(set) var modelIsReady = false
@@ -188,8 +193,20 @@ final class Dictation {
                 conversion = converter
                 self.engine = engine
                 let sink = audioSink!
+                // Apple's analyzer format is not the archive's; keep a separate 16 kHz float copy only when opted in.
+                var archiveTap: ((AVAudioPCMBuffer) throws -> Void)?
+                if keepsAudio() && !parakeet {
+                    let archive = SampleBuffer()
+                    let archiveConverter = try AudioConversion(from: natural, to: AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!)
+                    archiveSamples = archive
+                    archiveTap = { buffer in
+                        let copy = try archiveConverter.convert(buffer)
+                        if let channel = copy.floatChannelData?[0] { archive.append(channel, count: Int(copy.frameLength)) }
+                    }
+                }
                 node.installTap(onBus: 0, bufferSize: 1024, format: natural) { [weak self] buffer, _ in
                     do {
+                        try archiveTap?(buffer)
                         let converted = try converter.convert(buffer)
                         guard converted.frameLength > 0 else { return }
                         if !sink(converted) {
@@ -226,7 +243,8 @@ final class Dictation {
         guard let id = session.stop() else { return }
         let released = ContinuousClock.now
         releasedAt = released
-        let analyzer = self.analyzer, buffered = samples
+        let analyzer = self.analyzer, buffered = samples, archived = archiveSamples
+        lastAudio = nil
         guard engine?.isRunning == true, analyzer != nil || buffered != nil else {
             fail(id, "Stopped before the microphone started. Try again when ready.")
             return
@@ -246,6 +264,7 @@ final class Dictation {
             do {
                 if let buffered {
                     let audio = buffered.take()
+                    if keepsAudio() { lastAudio = audio }
                     let text = try await ParakeetEngine.shared.transcribe(audio)
                     guard session.id == id else { return }
                     _ = session.update(id: id, text: text)
@@ -253,8 +272,10 @@ final class Dictation {
                 } else if let analyzer {
                     try await analyzer.finalizeAndFinishThroughEndOfInput()
                     try await results?.value
+                    lastAudio = archived?.take()
                 }
                 guard session.id == id else { return }
+                lastRecognitionMs = TranscriptFinisher.milliseconds(released.duration(to: .now))
                 timingLog.log("recognition_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) backend=\(buffered == nil ? "apple" : "parakeet", privacy: .public)")
                 // Cleanup runs while the session is still finishing, so Escape cancels it and stale output is dropped.
                 let raw = session.text
@@ -360,6 +381,7 @@ final class Dictation {
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
         analyzer = nil
         samples = nil
+        archiveSamples = nil
         engine = nil
         conversion = nil
         deadline?.invalidate()

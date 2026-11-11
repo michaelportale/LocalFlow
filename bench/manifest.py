@@ -35,6 +35,19 @@ def main() -> None:
             rows.append({"clip": r["id"], "set": f"wispr-{r['split']}", "cat": "real", "audio": str(DATA / "wispr" / r["audio"]),
                          "duration": r["duration"], "reference": None, "wispr_asr": r["asrText"],
                          "wispr_formatted": r["formattedText"], "wispr_pasted": r["pastedText"], "wispr_latency": r["e2eLatency"]})
+    # Dictations kept by LocalFlow's opt-in evaluation archive (audio stays in Application Support).
+    archive = Path.home() / "Library/Application Support/LocalFlow/Evaluation"
+    consumed = set()
+    if (archive / "consumed.txt").exists():
+        consumed = {l.split()[0] for l in open(archive / "consumed.txt") if l.strip()}
+    for meta in sorted(archive.glob("*.json")) if archive.exists() else []:
+        e = json.loads(meta.read_text())
+        audio = archive / f"{e['id']}.wav"
+        if e["id"] in consumed or not audio.exists():
+            continue
+        rows.append({"clip": e["id"], "set": f"localflow-{e['split']}", "cat": "real", "audio": str(audio), "duration": e["duration"],
+                     "reference": None, "lf_raw": e["raw"], "lf_delivered": e["delivered"], "lf_edited": e.get("edited"),
+                     "lf_recognizer": e["recognizer"], "lf_cleanup": e["cleanupVersion"], "lf_release_to_paste_ms": e.get("releaseToPasteMs")})
     rec = DATA / "recordings"
     if rec.exists():
         for audio in sorted(rec.glob("*.wav")):

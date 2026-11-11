@@ -50,7 +50,11 @@ Up to **100 short phrases** are supported. Over-limit or invalid input produces 
 
 **Corrections** (same tab) fix recurring misrecognitions explicitly: one rule per line, `heard -> written` (for example `kuba -> Mukuba`). Select misheard words in the Dictation transcript and choose **Add correction…** to start a rule. Rules match whole phrases, case-insensitively, never inside paths or identifiers. A single everyday word (anything in the system word list) is refused, so ordinary text is never rewritten. **Undo last save** restores the previous rule set. Stored in `~/Library/Application Support/LocalFlow/corrections.txt` (owner-only); the previous version is kept beside it as `corrections.previous.txt`.
 
-Saved terms are passed to `AnalysisContext.contextualStrings[.general]` before analysis (Apple Dictation only; Parakeet does not take hints, so use corrections for names it mishears). This is supported with `DictationTranscriber`; the earlier `SpeechTranscriber` engine was changed because its support for these hints was not established. Vocabulary biases recognition; it does not guarantee spelling or perform fuzzy transcript substitutions. A 70-term runtime context was read back successfully, and generated audio produced “LocalFlow” with its intended spelling. Real-voice accuracy improvements have not been measured.
+Saved terms are passed to `AnalysisContext.contextualStrings[.general]` before analysis with Apple Dictation. With Parakeet, **name boosting** (Setup; on by default once its ~100 MB Parakeet CTC 110M model is downloaded with confirmation) listens for your vocabulary terms and the names you corrected to. FluidAudio's acoustic rescorer proposes replacements and LocalFlow's guard keeps only close name matches: everyday words, contractions, and words that are themselves in your vocabulary are never replaced, and spans must line up word for word. On the dev set it fixed six names and replaced no ordinary words; it adds about 70 ms. The first launch compiles the booster in the background (about 25 s).
+
+**Learn from my fixes** (Setup, opt-in): after a confirmed insertion LocalFlow re-reads only the inserted span of that field every 2 seconds for up to 90 seconds, stopping when you send, clear, or leave the field, or start another dictation. Small fixes that look like names or terms (“Jordan Tyson” → “Jordyn Tyson”) become suggestions in Vocabulary; **Review suggestions** moves them into the corrections editor, where nothing applies until you save. Rewrites and ordinary-word edits are ignored. Suggestions are stored in `suggestions.txt` (owner-only).
+
+**Keep dictations for evaluation** (Setup, opt-in, with confirmation) saves each finished dictation's audio (16 kHz WAV, ~32 KB/s) and text in `~/Library/Application Support/LocalFlow/Evaluation` (owner-only). Cancelled dictations are never kept. Half are held out for blind review. Retention follows use: `bench/round.py close` marks a review round's dictations consumed and LocalFlow deletes them at its next save or launch; unreviewed ones are deleted after 30 days, and the oldest go first above 500 MB. **Delete kept dictations** removes everything. This is supported with `DictationTranscriber`; the earlier `SpeechTranscriber` engine was changed because its support for these hints was not established. Vocabulary biases recognition; it does not guarantee spelling or perform fuzzy transcript substitutions. A 70-term runtime context was read back successfully, and generated audio produced “LocalFlow” with its intended spelling. Real-voice accuracy improvements have not been measured.
 
 ## Insertion and privacy
 
@@ -118,7 +122,19 @@ python3 bench/review.py review  --set wispr-holdout
 python3 bench/score.py --sets wispr-holdout --runs local-data/bench/holdout
 ```
 
-New real clips: keep dictating normally in Wispr Flow (it stores audio) and re-run `import-wispr.py`; the hash split keeps earlier assignments. Or record with `bash bench/record.sh h001` (ids starting with `h` are held out).
+**Improvement rounds** with LocalFlow's own kept dictations (no scheduler; Setup shows when a round is due at 25 held-out dictations):
+
+```sh
+python3 bench/round.py status        # kept / held out / with your edits; is a round due?
+python3 bench/round.py start         # snapshot this round
+python3 bench/manifest.py            # sets localflow-dev and localflow-holdout
+$R --backend parakeet-boost --sets localflow-holdout --final-eval --pace 1.0 --out local-data/bench/holdout/parakeet.jsonl
+python3 bench/review.py prepare --set localflow-holdout --runs local-data/bench/holdout && python3 bench/review-server.py --set localflow-holdout
+# study localflow-dev (raw vs delivered vs your edits), improve, re-run the scorecard
+python3 bench/round.py close         # consume dev + reviewed held-out clips; LocalFlow deletes them
+```
+
+Wispr history clips still work via `import-wispr.py`, and `bash bench/record.sh h001` records scripted clips (ids starting with `h` are held out).
 
 [Implementation scope](docs/seamless-dictation.md)
 

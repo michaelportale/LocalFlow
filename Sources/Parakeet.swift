@@ -43,8 +43,44 @@ actor ParakeetEngine {
 
     private var manager: AsrManager?
     private var loading: Task<AsrManager, Error>?
+    private var booster: VocabularyBoostingSession?
+    private var boostTerms: [String] = []
+    private var boostWords: Set<String> = []
 
     var isLoaded: Bool { manager != nil }
+
+    // MARK: Name boosting (Parakeet CTC 110M keyword spotting, filtered by BoostGuard)
+
+    static let boostDefaultsKey = "boostNames"
+    nonisolated static var boosterDirectory: URL { CtcModels.defaultCacheDirectory(for: .ctc110m) }
+    nonisolated static var isBoosterInstalled: Bool {
+        FileManager.default.fileExists(atPath: boosterDirectory.appendingPathComponent("AudioEncoder.mlmodelc").path)
+    }
+
+    /// Prepares acoustic boosting for these vocabulary terms, or turns it off for an empty list. Offline only.
+    func setBoostTerms(_ terms: [String]) async {
+        guard terms != boostTerms || (booster == nil && !terms.isEmpty) else { return }
+        boostTerms = terms
+        boostWords = Set(terms.flatMap { $0.lowercased().split(separator: " ").map(String.init) })
+        booster = nil
+        guard !terms.isEmpty, Self.isBoosterInstalled else { return }
+        do {
+            ModelHub.offlineMode = true
+            let models = try await CtcModels.load(from: Self.boosterDirectory, variant: .ctc110m)
+            let session = try await VocabularyBoostingSession(vocabulary: CustomVocabularyContext(terms: terms.map { CustomVocabularyTerm(text: $0) }),
+                                                               ctcModels: models)
+            if boostTerms == terms { booster = session }
+        } catch {
+            timingLog.error("name boosting unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Called only from the explicit, confirmed Setup download button.
+    static func downloadBooster() async throws {
+        ModelHub.offlineMode = false
+        defer { ModelHub.offlineMode = true }
+        _ = try await CtcModels.download(variant: .ctc110m)
+    }
 
     /// Loads the model into memory while idle so the next release does not wait. No audio is captured.
     func prepare() async { _ = try? await load() }
@@ -74,7 +110,18 @@ actor ParakeetEngine {
         // Parakeet expects at least one second of audio; pad short taps with silence.
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        return try await manager.transcribe(padded, decoderState: &state).text
+        let result = try await manager.transcribe(padded, decoderState: &state)
+        // Very long recordings skip boosting so finishing stays well inside the 8 s deadline.
+        guard let booster, padded.count <= 90 * 16_000, let timings = result.tokenTimings, !timings.isEmpty else { return result.text }
+        let started = ContinuousClock.now
+        guard let rescored = await booster.rescore(text: result.text, tokenTimings: timings, audioSamples: padded), rescored.wasModified else { return result.text }
+        // The rescorer proposes; BoostGuard keeps only replacements that cannot rewrite ordinary words.
+        let accepted = rescored.replacements.filter(\.shouldReplace).compactMap { r -> (original: String, replacement: String)? in
+            guard let replacement = r.replacementWord, BoostGuard.accept(original: r.originalWord, replacement: replacement, vocabularyWords: boostWords) else { return nil }
+            return (r.originalWord, replacement)
+        }
+        timingLog.log("boost_ms=\(TranscriptFinisher.milliseconds(started.duration(to: .now)), privacy: .public) proposed=\(rescored.replacements.filter(\.shouldReplace).count, privacy: .public) accepted=\(accepted.count, privacy: .public)")
+        return BoostGuard.apply(accepted, to: result.text)
     }
 
     func unload() async {
@@ -98,6 +145,10 @@ actor ParakeetEngine {
     static let isAvailable = false
     nonisolated static var isInstalled: Bool { false }
     var isLoaded: Bool { false }
+    static let boostDefaultsKey = "boostNames"
+    nonisolated static var isBoosterInstalled: Bool { false }
+    func setBoostTerms(_ terms: [String]) async {}
+    static func downloadBooster() async throws { throw LocalFlowError.message("This build does not include Parakeet.") }
     func prepare() async {}
     func transcribe(_ samples: [Float]) async throws -> String { throw LocalFlowError.message("This build does not include Parakeet.") }
     func unload() async {}

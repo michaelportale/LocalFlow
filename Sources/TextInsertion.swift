@@ -30,6 +30,27 @@ struct AccessibilityReadBatch {
     }
 }
 
+/// Finds what the user did to an inserted dictation: the field must still hold the exact text that
+/// surrounded the insertion, so only the dictated span is ever extracted.
+struct EditWindow: Equatable {
+    let prefix: String
+    let suffix: String
+
+    init?(original: String, range: NSRange) {
+        let ns = original as NSString
+        guard range.location >= 0, NSMaxRange(range) <= ns.length else { return nil }
+        prefix = ns.substring(to: range.location)
+        suffix = ns.substring(from: NSMaxRange(range))
+    }
+
+    /// The dictated span as it is now, or nil when the surrounding text changed (sent, cleared, or moved).
+    func span(in value: String) -> String? {
+        let ns = value as NSString, p = (prefix as NSString).length, s = (suffix as NSString).length
+        guard ns.length >= p + s, value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
+        return ns.substring(with: NSRange(location: p, length: ns.length - p - s))
+    }
+}
+
 struct PasteExpectation {
     let value: String?
 
@@ -93,6 +114,10 @@ final class TextInsertion {
     private(set) var targetCenter: NSPoint?
     private(set) var captureMessage = "Focus an editable text field in another app before dictating."
     var onDelivery: ((String) -> Void)?
+    /// Opt-in: after a confirmed insertion, watch only the inserted span for the user's fixes.
+    var observeEdits: () -> Bool = { false }
+    var onEditsSettled: ((_ delivered: String, _ edited: String) -> Void)?
+    private var observation: (token: UUID, delivered: String, latest: String)?
     var busy: Bool { pendingPaste.token != nil }
     private var pendingPaste = PendingPaste()
 
@@ -161,6 +186,7 @@ final class TextInsertion {
 
     @discardableResult
     func capture() -> Bool {
+        finishObservingEdits()
         // A pending paste still owns its captured target; leave it intact.
         guard !busy else {
             captureMessage = "The previous paste is still finishing. Try dictation again in a moment."
@@ -286,21 +312,25 @@ final class TextInsertion {
         down.postToPid(pid)
         up.postToPid(pid)
         let deadline = DispatchTime.now() + 1
+        let window = selection.flatMap { s in s.value.flatMap { value in s.range.flatMap { EditWindow(original: value, range: $0) } } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline)
+            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline, text: text, window: window)
         }
         return "Pasting into the original text field…"
     }
 
     private func checkDelivery(_ operation: UUID, pid: pid_t, field: AXUIElement,
-                               expected: PasteExpectation, deadline: DispatchTime) {
+                               expected: PasteExpectation, deadline: DispatchTime, text: String, window: EditWindow?) {
         guard pendingPaste.token == operation else { return }
         if expected.value != nil, DispatchTime.now() < deadline {
             reads.reset()
             if isTrusted(), frontmostApplication()?.processIdentifier == pid,
                let current = focusedField(pid), CFEqual(current, field), fieldIssue(current) == nil,
                expected.isConfirmed(by: attribute(current, kAXValueAttribute) as? String), !reads.failed {
-                if pendingPaste.complete(operation) { onDelivery?("Inserted transcript into the original text field.") }
+                if pendingPaste.complete(operation) {
+                    onDelivery?("Inserted transcript into the original text field.")
+                    if observeEdits(), let window { startObservingEdits(pid: pid, field: field, window: window, delivered: text) }
+                }
                 return
             }
         }
@@ -312,8 +342,35 @@ final class TextInsertion {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.05, deadline)) { [weak self] in
-            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline)
+            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline, text: text, window: window)
         }
+    }
+
+    /// Polls the same field every 2 s for up to 90 s while the text around the insertion is unchanged.
+    /// Stops when the field is sent or cleared, focus moves, or the next dictation starts.
+    private func startObservingEdits(pid: pid_t, field: AXUIElement, window: EditWindow, delivered: String) {
+        finishObservingEdits()
+        let token = UUID()
+        observation = (token, delivered, delivered)
+        let deadline = Date().addingTimeInterval(90)
+        func poll() {
+            guard observation?.token == token else { return }
+            reads.reset()
+            guard Date() < deadline, frontmostApplication()?.processIdentifier == pid, let current = focusedField(pid), CFEqual(current, field),
+                  let value = attribute(current, kAXValueAttribute) as? String, let span = window.span(in: value) else {
+                finishObservingEdits()
+                return
+            }
+            observation?.latest = span
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { poll() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { poll() }
+    }
+
+    func finishObservingEdits() {
+        guard let observation else { return }
+        self.observation = nil
+        if observation.latest != observation.delivered { onEditsSettled?(observation.delivered, observation.latest) }
     }
 
     func restoreClipboardNow() { pendingPaste.restoreNow() }
