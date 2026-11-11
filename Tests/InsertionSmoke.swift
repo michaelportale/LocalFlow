@@ -214,6 +214,12 @@ enum InsertionSmoke {
     }
 
     private static func checkPasteConfirmation() {
+        check(TextInsertion.joining("Yeah, so", after: "?") == " Yeah, so", "back-to-back dictations get one separating space")
+        check(TextInsertion.joining("then", after: "d") == " then", "a dictation after a word is not glued to it")
+        check(TextInsertion.joining("Yeah", after: " ") == "Yeah" && TextInsertion.joining("Yeah", after: "\n") == "Yeah", "no double space after whitespace")
+        check(TextInsertion.joining("Yeah", after: nil) == "Yeah", "no space at the start of a field")
+        check(TextInsertion.joining("note", after: "(") == "note" && TextInsertion.joining("swift", after: "/") == "swift", "no space after an opening bracket or path slash")
+        check(TextInsertion.joining(", and more", after: "d") == ", and more" && TextInsertion.joining("?", after: "d") == "?", "punctuation attaches to the previous word")
         let replacement = PasteExpectation(original: "alpha BETA gamma", range: NSRange(location: 6, length: 4), ranges: nil, text: "pasted")
         check(replacement.value == "alpha pasted gamma", "paste expectation replaces the selected text")
         check(!replacement.isConfirmed(by: "alpha BETA gamma"), "an unchanged field cannot report insertion despite a successful AX setter reply")

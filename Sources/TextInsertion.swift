@@ -292,12 +292,34 @@ final class TextInsertion {
         return nil
     }
 
-    func insert(_ text: String) -> String {
+    /// Adds one leading space when the dictation would otherwise run into the previous word: "free?Yeah" → "free? Yeah".
+    /// Nothing is added at the start of a field, after whitespace, or after an opening bracket, quote, slash, or dash.
+    nonisolated static func joining(_ text: String, after previous: Character?) -> String {
+        guard let previous, !previous.isWhitespace, !"([{\"'“‘/-–—".contains(previous),
+              let first = text.first, first.isLetter || first.isNumber || "\"“(".contains(first) else { return text }
+        return " " + text
+    }
+
+    /// The character just before the insertion point. Editors that hide their text fall back to the end of
+    /// LocalFlow's own previous paste into the same field.
+    private func precedingCharacter(pid: pid_t, field: AXUIElement) -> Character? {
+        if let value = selection?.value, let range = selection?.range {
+            guard range.location > 0, range.location <= (value as NSString).length else { return nil }
+            return (value as NSString).substring(with: NSRange(location: range.location - 1, length: 1)).last
+        }
+        guard let last = lastPaste, last.pid == pid, CFEqual(last.field, field), Date().timeIntervalSince(last.time) < 600 else { return nil }
+        return last.text.last
+    }
+
+    private var lastPaste: (pid: pid_t, field: AXUIElement, text: String, time: Date)?
+
+    func insert(_ dictated: String) -> String {
         guard !busy else { return "Previous paste is still finishing. Use Copy text." }
         guard let pid = targetPID, let original = targetField else {
             return "Text ready. Automatic insertion needs Accessibility and a focused text field. Use Copy text."
         }
         if let message = validationMessage(pid: pid, original: original) { return message }
+        let text = Self.joining(dictated, after: precedingCharacter(pid: pid, field: original))
 
         let board = pasteboard
         var saved: [NSPasteboardItem] = []
@@ -338,6 +360,7 @@ final class TextInsertion {
         // Target the captured process; never simulate Return/Send.
         down.postToPid(pid)
         up.postToPid(pid)
+        lastPaste = (pid, original, text, Date())
         let deadline = DispatchTime.now() + 1
         let window = selection.flatMap { s in s.value.flatMap { value in s.range.flatMap { EditWindow(original: value, range: $0) } } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
