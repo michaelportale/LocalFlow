@@ -143,6 +143,18 @@ enum ShortcutChecks {
         result = gesture.handle(.space(down: true), at: 41, isActive: true)
         check(!result.consume, "Space without Fn is never swallowed")
 
+        // Fn and Space together: Space's key-down can arrive before Fn and only its key-up during the press.
+        gesture = DictationKeyGesture()
+        result = gesture.handle(.space(down: true), at: 60, isActive: false)
+        check(!result.consume && result.action == nil, "a Space press before Fn passes through")
+        result = gesture.handle(.fn(down: true, otherModifiers: false), at: 60.01, isActive: false)
+        check(result.action == .start, "Fn still starts")
+        result = gesture.handle(.space(down: false), at: 60.08, isActive: true)
+        check(result.action == nil && result.consume && result.handsFree && !result.replayFnDown,
+              "a Space release during Fn is Fn–Space: hands-free, no cancel, no replayed Fn (which opens the emoji picker)")
+        result = gesture.handle(.fn(down: false, otherModifiers: false), at: 60.5, isActive: true)
+        check(result.action == nil && result.consume, "releasing Fn keeps the hands-free recording")
+
         // When macOS briefly disables the listener, a missed Fn release must not leave push-to-talk recording.
         gesture = DictationKeyGesture()
         _ = gesture.handle(.fn(down: true, otherModifiers: false), at: 50, isActive: false)

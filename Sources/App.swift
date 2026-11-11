@@ -829,6 +829,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         micState.stringValue = mic ? "Allowed" : "Permission needed"
         accessState.stringValue = access ? "Allowed" : "Not allowed for this build. If LocalFlow is already switched on in Accessibility, select it, click −, then add /Applications/LocalFlow.app again."
         keyState.stringValue = keys.isAvailable ? "Fn listener ready" : "Fn unavailable · enable Accessibility and refresh"
+        // macOS handles the Globe key's own action (emoji picker, input source, dictation) below LocalFlow's listener.
+        if (UserDefaults(suiteName: "com.apple.HIToolbox")?.object(forKey: "AppleFnUsageType") as? Int) != 0 {
+            keyState.stringValue += " · Set “Press 🌐 key to” to Do Nothing, or the emoji picker will open on every Fn tap"
+        }
         if hotkeyStatus != noErr { keyState.stringValue += " · backup shortcut unavailable (\(hotkeyStatus))" }
         for field in [modelState, micState, accessState, keyState] { field.textColor = .secondaryLabelColor }
         if (phase != .idle || lastResultMessage != nil) && isPreview {

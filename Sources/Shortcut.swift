@@ -68,6 +68,12 @@ struct DictationKeyGesture {
                 if !down { consumedSpace = false }
                 return Result(consume: true)
             }
+            // Fn and Space pressed together can deliver Space's key-down first (it passes through); its key-up then
+            // arrives during the Fn press. That is still Fn–Space, never a chord to cancel.
+            if !down, let current = press, !current.chord, !otherModifiers {
+                press?.startedSession = false
+                return Result(consume: true, handsFree: current.startedSession && isActive)
+            }
             return chord()
         case .otherKey, .otherModifier:
             return chord()
