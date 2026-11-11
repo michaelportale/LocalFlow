@@ -73,6 +73,8 @@ enum CleanupChecks {
         expect("Can you check the logs for the failed build", "Can you check the logs for the failed build?", "missing question mark")
         expect("The version is 2.30 now.", "The version is 2.30 now.", "decimal numbers are not times")
         expect("Going", "Going", "one-word dictation is left alone")
+        expect("What does it do under the hood? Um", "What does it do under the hood?", "a trailing filler does not leave a doubled mark")
+        expect("That said, with how the", "That said, with how the", "a cut-off dictation is not made to look finished")
 
         // Vocabulary: explicit rules and code-term spellings.
         let vocab = TranscriptCleanup(rules: [CorrectionRule(heard: "paste expectation", written: "PasteExpectation"), CorrectionRule(heard: "dynasty gm", written: "Dynasty GM")],

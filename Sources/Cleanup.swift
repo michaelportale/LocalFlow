@@ -11,7 +11,7 @@ struct CleanupEdit: Equatable, CustomStringConvertible {
 /// Deterministic transcript cleanup. Every step only deletes or rearranges the speaker's own words,
 /// except explicit vocabulary rules and code-term spellings the user saved.
 struct TranscriptCleanup {
-    static let version = "cleanup-v1"
+    static let version = "cleanup-v2"
     let rules: [CorrectionRule]
     private let spokenTerms: [SpokenTerm]
 
@@ -34,7 +34,7 @@ struct TranscriptCleanup {
 
     func clean(_ raw: String) -> Result {
         var edits: [CleanupEdit] = []
-        var text = Self.punctuation(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        var text = Self.times(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         for rule in rules { text = rule.apply(to: text, edits: &edits) }
         for term in spokenTerms { text = term.apply(to: text, edits: &edits) }
         text = NameTerm.apply(nameTerms, to: text, edits: &edits)
@@ -47,7 +47,7 @@ struct TranscriptCleanup {
         text = Self.tidy(text)
         text = Self.lists(text, &edits)
         text = Self.paragraphs(text, &edits)
-        return Result(text: Self.tidy(text), edits: edits, unresolved: unresolved)
+        return Result(text: Self.finalMark(Self.tidy(text)), edits: edits, unresolved: unresolved)
     }
 
     // MARK: Spoken formatting commands
@@ -88,13 +88,20 @@ struct TranscriptCleanup {
     private static let dottedTime = pattern(#"(?<=\b(?:at|by|until|till|from|before|after|around|about) )(\d{1,2})\.([0-5]\d)(?![\d.]\w)"#)
     private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
 
-    /// "at 2.30" is a time; a missing final mark is restored. Nothing else changes.
-    static func punctuation(_ text: String) -> String {
-        var text = dottedTime.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1:$2")
-        guard let last = text.last, last.isLetter || last.isNumber, text.split(whereSeparator: \.isWhitespace).count >= 3 else { return text }
+    /// "at 2.30" is a time.
+    static func times(_ text: String) -> String {
+        dottedTime.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1:$2")
+    }
+
+    // A dictation that stops on one of these was cut off mid-thought; a period would hide that.
+    private static let danglingWords: Set<String> = ["the", "a", "an", "and", "or", "but", "to", "of", "with", "for", "in", "on", "at", "by", "from", "that", "how", "my", "your", "is", "was", "so", "if", "because"]
+
+    /// Restores a missing final period or question mark, after every other edit.
+    static func finalMark(_ text: String) -> String {
+        guard let last = text.last, last.isLetter || last.isNumber, text.split(whereSeparator: \.isWhitespace).count >= 3,
+              let lastWord = text.split(whereSeparator: { $0.isWhitespace }).last.map({ $0.lowercased() }), !danglingWords.contains(lastWord) else { return text }
         let finalSentence = splitSentences(text).last?.text ?? text
-        text += firstMatch(questionStart, finalSentence.trimmingCharacters(in: .whitespaces)) != nil ? "?" : "."
-        return text
+        return text + (firstMatch(questionStart, finalSentence.trimmingCharacters(in: .whitespaces)) != nil ? "?" : ".")
     }
 
     // MARK: Fillers and false starts

@@ -27,7 +27,8 @@ def paths(name: str):
 def prepare(args) -> None:
     manifest = [json.loads(l) for l in open(DATA / "manifest.jsonl")]
     clips = [m for m in manifest if m["set"] == args.set]
-    runs = {c: {json.loads(l)["clip"]: json.loads(l) for l in open(DATA / "runs" / FILES[c])} for c in args.configs.split(",") if c in FILES and (DATA / "runs" / FILES[c]).exists()}
+    run_dir = Path(args.runs)
+    runs = {c: {json.loads(l)["clip"]: json.loads(l) for l in open(run_dir / FILES[c])} for c in args.configs.split(",") if c in FILES and (run_dir / FILES[c]).exists()}
     rng = random.Random(args.seed)
     sheet, key = [], {}
     for m in clips:
@@ -111,6 +112,7 @@ if __name__ == "__main__":
     p.add_argument("--set", required=True)
     p.add_argument("--configs", default="baseline,recognition,cleanup,combined,wispr")
     p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--runs", default=str(DATA / "runs"), help="directory with apple/parakeet(.cleaned).jsonl")
     p.add_argument("--no-audio", action="store_true")
     a = p.parse_args()
     {"prepare": prepare, "review": review, "export": export, "summary": summarize}[a.command](a)

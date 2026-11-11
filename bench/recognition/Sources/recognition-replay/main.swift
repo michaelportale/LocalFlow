@@ -50,6 +50,7 @@ struct Options: Sendable {
     var manifest = "local-data/bench/manifest.jsonl"
     var clips: Set<String> = []
     var allowDownload = false
+    var finalEval = false
     var limit = Int.max
 }
 
@@ -67,6 +68,7 @@ do {
         case "--clips": parsedOptions.clips = Set(value().split(separator: ",").map(String.init))
         case "--limit": parsedOptions.limit = Int(value()) ?? Int.max
         case "--allow-download": parsedOptions.allowDownload = true
+        case "--final-eval": parsedOptions.finalEval = true
         default: fail("unknown argument \(arg)")
         }
     }
@@ -76,8 +78,9 @@ guard ["apple", "parakeet", "parakeet-stream"].contains(options.backend) else {
     fail("usage: recognition-replay --backend apple|parakeet|parakeet-stream [--sets synthetic,wispr-dev] [--pace 1.0] --out FILE.jsonl [--clips a,b] [--allow-download]")
 }
 guard !options.out.isEmpty else { fail("--out is required") }
-// Held-out clips are reserved for the lead's final evaluation.
-guard !options.sets.contains("wispr-holdout") else { fail("refusing to run wispr-holdout") }
+// Held-out clips are reserved for final evaluation and need an explicit --final-eval.
+let heldOut = options.sets.filter { $0.hasSuffix("holdout") }
+guard heldOut.isEmpty || options.finalEval else { fail("refusing to run \(heldOut.joined(separator: ",")) without --final-eval") }
 
 // MARK: - Manifest and vocabulary
 
@@ -93,7 +96,7 @@ func loadManifest() -> [Clip] {
     var clips: [Clip] = []
     for line in text.split(separator: "\n") where !line.isEmpty {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-              let set = obj["set"] as? String, set != "wispr-holdout", options.sets.contains(set),
+              let set = obj["set"] as? String, options.sets.contains(set),
               let id = obj["clip"] as? String, let audio = obj["audio"] as? String else { continue }
         if !options.clips.isEmpty && !options.clips.contains(id) { continue }
         clips.append(Clip(id: id, set: set, audio: audio, duration: obj["duration"] as? Double ?? 0))

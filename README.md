@@ -109,12 +109,12 @@ python3 bench/recognition/score_recognition.py local-data/bench/runs/{apple,para
 
 `--pace 1.0` feeds audio in real time; latency is measured from the last audio chunk (Fn release) to final text. Run nothing else heavy meanwhile — concurrent Core ML / language-model work inflated latencies several-fold in testing.
 
-**Held-out evaluation** (never used for tuning): replay `--sets wispr-holdout` (and `recorded-holdout`), then judge blind. `bench/review.py` shuffles every configuration's output together with Wispr's own pasted text, merges identical outputs, plays the audio, and asks ready / needs edit / meaning changed per option:
+**Held-out evaluation** (never used for tuning): replay with `$R --backend parakeet|apple --sets wispr-holdout --final-eval --pace 1.0 --out local-data/bench/holdout/<backend>.jsonl` (the harness refuses held-out sets without `--final-eval`), apply cleanup with `.build/cleanup-replay local-data/bench/holdout/<backend>.jsonl local-data/bench/holdout/<backend>.cleaned.jsonl`, then judge blind. `bench/review.py` shuffles every configuration's output together with Wispr's own pasted text, merges identical outputs, plays the audio, and asks ready / needs edit / meaning changed per option:
 
 ```sh
-python3 bench/review.py prepare --set wispr-holdout
+python3 bench/review.py prepare --set wispr-holdout --runs local-data/bench/holdout
 python3 bench/review.py review  --set wispr-holdout
-python3 bench/score.py --sets wispr-holdout
+python3 bench/score.py --sets wispr-holdout --runs local-data/bench/holdout
 ```
 
 New real clips: keep dictating normally in Wispr Flow (it stores audio) and re-run `import-wispr.py`; the hash split keeps earlier assignments. Or record with `bash bench/record.sh h001` (ids starting with `h` are held out).

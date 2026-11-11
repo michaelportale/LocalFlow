@@ -131,6 +131,8 @@ final class Dictation {
                     guard ParakeetEngine.isInstalled else {
                         throw LocalFlowError.message("The Parakeet model is not downloaded. Open LocalFlow → Setup, or choose Apple Dictation. Nothing was recorded.")
                     }
+                    // If the model is not warm yet (just after launch), load it while the user speaks.
+                    Task { await ParakeetEngine.shared.prepare() }
                     format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
                     let buffer = SampleBuffer()
                     samples = buffer

@@ -827,7 +827,7 @@ enum LocalFlowMain {
         }
         if let index = CommandLine.arguments.firstIndex(of: "--replay"), index + 1 < CommandLine.arguments.count {
             // Microphone-free check of the shipped recognizer + cleanup path on audio files.
-            let files = Array(CommandLine.arguments[(index + 1)...])
+            let files = CommandLine.arguments[(index + 1)...].filter { !$0.hasPrefix("--") }
             Task {
                 do {
                     let cleanup = TranscriptCleanup(rules: (try? CorrectionRules.load()) ?? [], terms: (try? PersonalVocabulary.load()) ?? [])
