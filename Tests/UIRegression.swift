@@ -5,7 +5,12 @@ import AppKit
 final class Dictation {
     var session = DictationSession()
     var onChange: (() -> Void)?
-    var onComplete: ((String) -> Void)?
+    var onComplete: ((DeliveredTranscript) -> Void)?
+    let finisher = TranscriptFinisher()
+    var releasedAt: ContinuousClock.Instant?
+    var keepsAudio: () -> Bool = { false }
+    var lastAudio: [Float]?
+    var lastRecognitionMs: Double?
     var message = "Local model: ready · Microphone: allowed\nAutomatic insertion: allowed"
     var microphoneIsOn = false
     var modelIsReady = true
@@ -15,10 +20,12 @@ final class Dictation {
     func downloadModel() {}
     func start() { startCount += 1; _ = session.start(); onChange?() }
     func stop() { _ = session.stop(); onChange?() }
-    func cancel() { session.cancel(); onChange?() }
+    func cancel(reason: String = "") { session.cancel(); onChange?() }
     func suspend() { cancel() }
     func resume() { refreshStatus() }
     func vocabularyDidChange() {}
+    func recognizerDidChange() {}
+    func downloadParakeet() {}
     func show(_ text: String) { message = text; onChange?() }
 }
 
@@ -37,6 +44,9 @@ MainActor.assumeIsolated {
     precondition(["Last dictation", "Finish setup to dictate"].contains(initialReceipt.stringValue), "The empty state must not expose a raw setup summary as a result")
     let initialCopy = initialElements.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "copyTranscript" }!
     precondition(!initialCopy.isEnabled, "No recovery action is offered before a transcript exists")
+    let toggles = initialElements.compactMap { $0 as? NSButton }
+    precondition(toggles.first { $0.identifier?.rawValue == "cleanupToggle" }?.state == .on && toggles.first { $0.identifier?.rawValue == "boostToggle" }?.state == .on,
+                 "Setup checkboxes show the registered defaults on first launch")
     precondition(initialElements.contains { $0.identifier?.rawValue == "transcriptSurface" }, "Recovery text has a distinct readable inset")
     window.orderOut(nil)
     delegate.toggle()

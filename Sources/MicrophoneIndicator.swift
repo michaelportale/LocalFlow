@@ -13,8 +13,11 @@ final class MicrophoneIndicator {
     private let statusIcon = NSImageView()
     private var state: MicrophoneIndicatorState = .off
     private var screenObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var feedbackTimer: Timer?
     private var feedbackGeneration: UInt64 = 0
+    /// The screen the user is dictating on (the destination field's screen); nil falls back to the pointer's screen.
+    var preferredScreen: () -> NSScreen? = { nil }
 
     init() {
         panel = IndicatorPanel(contentRect: NSRect(x: 0, y: 0, width: 250, height: 56),
@@ -52,9 +55,12 @@ final class MicrophoneIndicator {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 2
+        // The text column fills the pill, so a short destination can never squeeze the status title ("Lis…").
+        stack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: [statusIcon, stack])
         row.spacing = 10
         row.alignment = .centerY
+        row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(row)
         NSLayoutConstraint.activate([
@@ -62,11 +68,22 @@ final class MicrophoneIndicator {
             row.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
             row.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            detailLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            detailLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            stack.trailingAnchor.constraint(equalTo: row.trailingAnchor)
         ])
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.position() } }
+        // Entering or leaving a full-screen app changes the Space; keep a visible pill in front there.
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.panel.isVisible else { return }
+                self.position()
+                self.panel.orderFrontRegardless()
+            }
+        }
     }
 
     func update(isOn: Bool, phase: DictationSession.Phase, target: String? = nil) {
@@ -125,14 +142,20 @@ final class MicrophoneIndicator {
         statusIcon.contentTintColor = color
     }
 
+    static func screen(containing point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
+    }
+
     private func position() {
-        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
-        panel.setFrameOrigin(NSPoint(x: screen.frame.midX - panel.frame.width / 2,
-                                     y: screen.frame.maxY - screen.safeAreaInsets.top - panel.frame.height - 5))
+        guard let screen = preferredScreen() ?? Self.screen(containing: NSEvent.mouseLocation) ?? NSScreen.main else { return }
+        // Under the notch on a notched display; otherwise just below the top edge (the menu bar hides in full screen).
+        let top = screen.safeAreaInsets.top > 0 ? screen.frame.maxY - screen.safeAreaInsets.top : screen.frame.maxY - (NSStatusBar.system.thickness + 2)
+        panel.setFrameOrigin(NSPoint(x: screen.frame.midX - panel.frame.width / 2, y: top - panel.frame.height - 5))
     }
 
     deinit {
         feedbackTimer?.invalidate()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
     }
 }

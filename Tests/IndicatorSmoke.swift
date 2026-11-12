@@ -12,6 +12,13 @@ MainActor.assumeIsolated {
         ("on", true, .recording, "Listening"),
         ("finishing", false, .finishing, "Finishing")
     ]
+    // A short destination must not squeeze the title ("Lis…"): the title gets the pill's full text width.
+    for target in ["Devin", "Codex · tap ⌥ to finish"] {
+        indicator.update(isOn: true, phase: .recording, target: target)
+        indicator.panel.contentView!.layoutSubtreeIfNeeded()
+        precondition(indicator.statusLabel.frame.width >= indicator.statusLabel.intrinsicContentSize.width && indicator.statusLabel.frame.width > 150,
+                     "The status title is never truncated by a short destination (\(target))")
+    }
     for (name, isOn, phase, label) in cases {
         indicator.update(isOn: isOn, phase: phase)
         precondition(indicator.statusLabel.stringValue == label)

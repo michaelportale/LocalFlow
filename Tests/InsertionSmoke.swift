@@ -214,6 +214,12 @@ enum InsertionSmoke {
     }
 
     private static func checkPasteConfirmation() {
+        check(TextInsertion.joining("Yeah, so", after: "?") == " Yeah, so", "back-to-back dictations get one separating space")
+        check(TextInsertion.joining("then", after: "d") == " then", "a dictation after a word is not glued to it")
+        check(TextInsertion.joining("Yeah", after: " ") == "Yeah" && TextInsertion.joining("Yeah", after: "\n") == "Yeah", "no double space after whitespace")
+        check(TextInsertion.joining("Yeah", after: nil) == "Yeah", "no space at the start of a field")
+        check(TextInsertion.joining("note", after: "(") == "note" && TextInsertion.joining("swift", after: "/") == "swift", "no space after an opening bracket or path slash")
+        check(TextInsertion.joining(", and more", after: "d") == ", and more" && TextInsertion.joining("?", after: "d") == "?", "punctuation attaches to the previous word")
         let replacement = PasteExpectation(original: "alpha BETA gamma", range: NSRange(location: 6, length: 4), ranges: nil, text: "pasted")
         check(replacement.value == "alpha pasted gamma", "paste expectation replaces the selected text")
         check(!replacement.isConfirmed(by: "alpha BETA gamma"), "an unchanged field cannot report insertion despite a successful AX setter reply")
@@ -310,7 +316,9 @@ enum InsertionSmoke {
         _ = fixture.send("clipboard")
         check(insertion.capture(), "clipboard-only native field is captured")
         check(insertion.insert("pasted").contains("Pasting"), "delivery starts with a single paste request")
+        let pendingTarget = insertion.targetName
         check(insertion.busy && !insertion.capture(), "a pending paste prevents a second dictation capture")
+        check(pendingTarget != nil && insertion.targetName == pendingTarget, "a rejected capture during a pending paste keeps the pending paste's target")
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
         check(fixture.send("state")["clipboard"] == "alpha pasted gamma", "native paste replaces the captured selection")
         check(fixture.send("state")["clipboardPasteCount"] == "1", "verification never sends another paste")

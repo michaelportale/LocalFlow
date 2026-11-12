@@ -56,9 +56,12 @@ check(MicrophoneIndicatorState.finishing.title == "Finishing" && MicrophoneIndic
 check(!MicrophoneIndicatorState.off.isVisible && MicrophoneIndicatorState.on.isVisible, "idle pill is hidden while actual microphone activity stays visible")
 let insertedFeedback = IndicatorFeedback.resolve("Inserted transcript into the original text field.", target: "Codex")
 check(insertedFeedback.kind == .success && insertedFeedback.title == "Inserted into Codex" && insertedFeedback.duration == 1.2, "only confirmed insertion gets a brief destination receipt")
+let frontFeedback = IndicatorFeedback.resolve("LocalFlow’s window is in front. Click the text field you want, then press Right Option again.")
+check(frontFeedback.title == "Click your text field first" && frontFeedback.detail.contains("Mic stayed off") && frontFeedback.kind == .notice, "a refused start explains what to click instead of reporting a mic problem")
+check(IndicatorFeedback.resolve("No accessible text field is focused in Notes. Click a text field, then try again.").title == "Click a text field first", "per-app capture refusals get the same plain guidance")
 let copiedFeedback = IndicatorFeedback.resolve("Copied. Paste your words wherever you want.")
 check(copiedFeedback.kind == .success && copiedFeedback.title == "Copied" && copiedFeedback.duration == 1.2, "confirmed copy gets a brief receipt")
-let previewFeedback = IndicatorFeedback.resolve("Preview ready. Copy it, or use Fn from another app to insert directly.")
+let previewFeedback = IndicatorFeedback.resolve("Preview ready. Copy it, or use Right Option from another app to insert directly.")
 check(previewFeedback.kind == .success && previewFeedback.title == "Preview ready", "preview completion never claims insertion")
 for message in ["Paste sent. This editor cannot confirm insertion. Check the field; use Copy text if needed.", "Paste sent, but insertion was not confirmed. Check the field; use Copy text if needed."] {
     let feedback = IndicatorFeedback.resolve(message, target: "Codex")

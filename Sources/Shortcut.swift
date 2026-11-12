@@ -1,71 +1,121 @@
 import Carbon
 import ApplicationServices
+import os
+
+/// Session lifecycle and status messages (never transcript text): starts, stops, cancels with their cause, failures, delivery.
+let eventLog = Logger(subsystem: "local.michael.LocalFlow", category: "events")
 
 enum DictationShortcut {
-    static let label = "Fn / Globe"
-    static let symbol = "🌐"
+    static let label = "Right Option"
+    static let symbol = "⌥"
     static let fallbackLabel = "Control–Shift–D"
+    static let handsFreeLabel = "Right Option + Command"
     static let keyCode = UInt32(kVK_ANSI_D)
     static let modifiers = UInt32(controlKey | shiftKey)
+    /// Right Option's key code and its device-specific flag (NX_DEVICERALTKEYMASK).
+    static let triggerKeyCode: Int64 = 61
+    static let triggerDeviceFlag: UInt64 = 0x40
+    /// Left Option's device flag, so Left Option held with Right Option counts as another modifier.
+    static let leftOptionDeviceFlag: UInt64 = 0x20
 }
 
+/// Shortcut gestures. Only modifier-key edges and Escape are interpreted; nothing typed is ever swallowed except a
+/// cancelling Escape, so there is nothing to race with and no stray characters.
+///
+/// - Hold Right Option: push-to-talk; release finishes. A quick tap or Option+key discards the provisional recording.
+/// - Right Option + Command together (either order), released with no other key: hands-free. ⌥⌘ shortcuts are untouched.
+/// - During hands-free, Right Option (alone or with Command) finishes.
 struct DictationKeyGesture {
-    enum Input {
-        case fn(down: Bool, otherModifiers: Bool)
+    enum Input: Equatable {
+        /// Right Option edge. `command`: Command is down; `otherModifiers`: Shift, Control, Fn or Left Option is down.
+        case trigger(down: Bool, otherModifiers: Bool, command: Bool = false)
+        /// Command edge, with whether Shift, Control, Fn or Left Option is down.
+        case command(down: Bool, otherModifiers: Bool = false)
         case otherKey, otherModifier
         case escape(down: Bool, otherModifiers: Bool = false)
     }
-    enum Action { case start, stop, cancel }
+    /// `discard` ends a provisional recording silently (quick tap or Option+key); `cancel` is a user cancellation.
+    enum Action { case start, stop, cancel, discard }
     struct Result {
         var action: Action? = nil
         var consume = false
-        var replayFnDown = false
+        /// The recording now continues without holding a key.
+        var handsFree = false
     }
+
+    static let holdThreshold: TimeInterval = 0.3
 
     private struct Press {
         let began: TimeInterval
         var startedSession: Bool
         var chord: Bool
+        /// Command joined this press: becomes hands-free if released with no other key.
+        var handsFreeArmed = false
     }
     private var press: Press?
     private var consumedEscape = false
 
     mutating func handle(_ input: Input, at time: TimeInterval, isActive: Bool) -> Result {
         switch input {
-        case let .fn(down, otherModifiers):
+        case let .trigger(down, otherModifiers, command):
             if down {
-                if let press {
-                    return otherModifiers ? chord() : Result(consume: !press.chord)
+                guard press == nil else { return Result() }
+                if otherModifiers {
+                    press = Press(began: time, startedSession: false, chord: true)
+                    return Result()
                 }
-                press = Press(began: time, startedSession: !isActive && !otherModifiers, chord: otherModifiers)
-                guard !otherModifiers else { return Result() }
-                return Result(action: isActive ? .stop : .start, consume: true)
+                if isActive {
+                    press = Press(began: time, startedSession: false, chord: false)
+                    return Result(action: .stop)
+                }
+                press = Press(began: time, startedSession: true, chord: false, handsFreeArmed: command)
+                return Result(action: .start)
             }
-            guard let press else { return Result() }
-            defer { self.press = nil }
-            if otherModifiers { return chord() }
-            guard !press.chord else { return Result() }
-            let shouldStop = press.startedSession && isActive && time - press.began >= 0.3
-            return Result(action: shouldStop ? .stop : nil, consume: true)
+            guard let current = press else { return Result() }
+            press = nil
+            guard !current.chord, current.startedSession, isActive else { return Result() }
+            if current.handsFreeArmed { return Result(handsFree: true) }
+            return Result(action: time - current.began >= Self.holdThreshold ? .stop : .discard)
+        case let .command(down, otherModifiers):
+            guard let current = press, !current.chord, current.startedSession else { return Result() }
+            if otherModifiers { return discardProvisional() }
+            if down {
+                press!.handsFreeArmed = true
+                return Result()
+            }
+            guard current.handsFreeArmed, isActive else { return Result() }
+            // Command released first: hands-free now; the later Right Option release does nothing.
+            press!.startedSession = false
+            return Result(handsFree: true)
         case .otherKey, .otherModifier:
-            return chord()
+            return discardProvisional()
         case let .escape(down, otherModifiers):
-            if press != nil { return chord() }
             if !down {
                 defer { consumedEscape = false }
                 return Result(consume: consumedEscape)
             }
             if consumedEscape { return Result(consume: true) }
-            guard isActive && !otherModifiers else { return Result() }
+            guard isActive && !otherModifiers else { return discardProvisional() }
             consumedEscape = true
+            press?.startedSession = false
             return Result(action: .cancel, consume: true)
         }
     }
 
-    private mutating func chord() -> Result {
-        guard let press, !press.chord else { return Result() }
-        self.press?.chord = true
-        return Result(action: press.startedSession ? .cancel : nil, replayFnDown: true)
+    /// Another key during a Right Option hold means Option+key or an ⌥⌘ shortcut, not dictation.
+    private mutating func discardProvisional() -> Result {
+        guard let current = press, !current.chord else { return Result() }
+        press!.chord = true
+        return current.startedSession ? Result(action: .discard) : Result()
+    }
+
+    /// After the event tap was disabled, a key release may have been missed. A held push-to-talk recording whose key
+    /// is no longer down should stop as if released; hands-free recordings and still-held keys are unaffected.
+    mutating func recoverMissedRelease(triggerHeld: Bool, isActive: Bool) -> Action? {
+        guard let current = press, !triggerHeld else { return nil }
+        press = nil
+        guard current.startedSession, isActive, !current.chord else { return nil }
+        return current.handsFreeArmed ? nil : .stop
     }
 
     mutating func reset() {
@@ -79,6 +129,9 @@ final class DictationKeyMonitor {
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// A provisional recording ended without the user asking for dictation (quick tap, Option+key).
+    var onDiscard: (() -> Void)?
+    var onHandsFree: (() -> Void)?
     var isActive: () -> Bool = { false }
     var onAvailabilityChange: ((Bool) -> Void)?
     private(set) var isAvailable = false
@@ -86,7 +139,6 @@ final class DictationKeyMonitor {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var gesture = DictationKeyGesture()
-    private var pendingFnDown: CGEvent?
     private var pendingActions: [DictationKeyGesture.Action] = []
     private var deliveringAction: DictationKeyGesture.Action?
     private var deliveryScheduled = false
@@ -101,9 +153,8 @@ final class DictationKeyMonitor {
             return true
         }
         stop()
-        // 14 is the system-defined event type used by brightness/media Fn chords.
-        let mask = [CGEventType.flagsChanged.rawValue, CGEventType.keyDown.rawValue,
-                    CGEventType.keyUp.rawValue, 14].reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1) }
+        let mask = [CGEventType.flagsChanged.rawValue, CGEventType.keyDown.rawValue, CGEventType.keyUp.rawValue]
+            .reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1) }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: { proxy, type, event, pointer in
@@ -131,7 +182,6 @@ final class DictationKeyMonitor {
         source = nil
         reset()
         gesture = DictationKeyGesture()
-        pendingFnDown = nil
         setAvailable(false)
     }
 
@@ -147,12 +197,16 @@ final class DictationKeyMonitor {
         let projectedActive = (queued + pendingActions).reduce(isActive()) { active, action in
             switch action {
             case .start: return true
-            case .cancel: return false
+            case .cancel, .discard: return false
             case .stop: return active
             }
         }
         let result = gesture.handle(input, at: time, isActive: projectedActive)
-        if let action = result.action { enqueue(action) }
+        if let action = result.action {
+            if action == .cancel || action == .discard { eventLog.log("shortcut \(action == .cancel ? "cancel" : "discard", privacy: .public) from \(String(describing: input), privacy: .public)") }
+            enqueue(action)
+        }
+        if result.handsFree { DispatchQueue.main.async { [weak self] in self?.onHandsFree?() } }
         return result
     }
 
@@ -183,6 +237,8 @@ final class DictationKeyMonitor {
                 if isActive() { onStop?() }
             case .cancel:
                 if isActive() { onCancel?() }
+            case .discard:
+                if isActive() { onDiscard?() }
             }
             deliveringAction = nil
         }
@@ -199,40 +255,51 @@ final class DictationKeyMonitor {
         }
     }
 
+    private static func triggerHeld(_ flags: CGEventFlags) -> Bool {
+        flags.rawValue & DictationShortcut.triggerDeviceFlag != 0
+    }
+
     private func receive(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if type == .tapDisabledByTimeout, let tap {
+            // macOS disables a tap whose callback was slow once. Turn it back on rather than losing the shortcut until
+            // relaunch, and settle a release that may have been missed while it was off.
+            CGEvent.tapEnable(tap: tap, enable: true)
+            let held = Self.triggerHeld(CGEventSource.flagsState(.combinedSessionState))
+            eventLog.error("shortcut listener timed out; re-enabled=\(CGEvent.tapIsEnabled(tap: tap), privacy: .public) held=\(held, privacy: .public)")
+            if let action = gesture.recoverMissedRelease(triggerHeld: held, isActive: isActive()) { enqueue(action) }
+            setAvailable(CGEvent.tapIsEnabled(tap: tap))
+            return Unmanaged.passUnretained(event)
+        }
+        if type == .tapDisabledByUserInput {
+            eventLog.error("shortcut listener disabled by user input (secure input)")
             let wasActive = isActive()
             reset()
             gesture = DictationKeyGesture()
-            pendingFnDown = nil
             setAvailable(false)
             if wasActive { enqueue(.cancel) }
             return Unmanaged.passUnretained(event)
         }
         let input: DictationKeyGesture.Input
-        let isFnEdge = type == .flagsChanged && event.getIntegerValueField(.keyboardEventKeycode) == 63
-        let fnDown = event.flags.contains(.maskSecondaryFn)
-        let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
-        let otherModifiers = !event.flags.intersection(modifiers).isEmpty
-        if isFnEdge {
-            input = .fn(down: fnDown, otherModifiers: otherModifiers)
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        let flags = event.flags
+        let others = !flags.intersection([.maskShift, .maskControl, .maskSecondaryFn]).isEmpty
+            || flags.rawValue & DictationShortcut.leftOptionDeviceFlag != 0
+        if type == .flagsChanged && keyCode == DictationShortcut.triggerKeyCode {
+            input = .trigger(down: Self.triggerHeld(flags), otherModifiers: others, command: flags.contains(.maskCommand))
+        } else if type == .flagsChanged && (keyCode == 54 || keyCode == 55) {
+            // Right (54) or left (55) Command.
+            input = .command(down: flags.contains(.maskCommand), otherModifiers: others)
         } else if type == .flagsChanged {
             input = .otherModifier
-        } else if (type == .keyDown || type == .keyUp) && event.getIntegerValueField(.keyboardEventKeycode) == 53 {
-            input = .escape(down: type == .keyDown, otherModifiers: otherModifiers)
-        } else {
+        } else if keyCode == 53 {
+            input = .escape(down: type == .keyDown, otherModifiers: others || flags.contains(.maskAlternate) || flags.contains(.maskCommand))
+        } else if type == .keyDown {
             input = .otherKey
+        } else {
+            // Key-ups (including of keys pressed before the shortcut) never form a chord.
+            return Unmanaged.passUnretained(event)
         }
         let result = handle(input, at: Double(event.timestamp) / 1_000_000_000)
-        if isFnEdge && fnDown && result.consume && pendingFnDown == nil {
-            pendingFnDown = event.copy()
-        }
-        if result.replayFnDown, let pendingFnDown {
-            // Restore the suppressed modifier before delivering its native chord downstream.
-            pendingFnDown.tapPostEvent(proxy)
-            self.pendingFnDown = nil
-        }
-        if isFnEdge && !fnDown { pendingFnDown = nil }
         return result.consume ? nil : Unmanaged.passUnretained(event)
     }
 

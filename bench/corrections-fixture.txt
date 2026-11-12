@@ -1,0 +1,3 @@
+# Explicit corrections a user would add after seeing recurring misrecognitions.
+# Benchmark fixture only; the app reads ~/Library/Application Support/LocalFlow/corrections.txt.
+paste expectation -> PasteExpectation

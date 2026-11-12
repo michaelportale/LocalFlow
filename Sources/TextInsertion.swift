@@ -1,5 +1,8 @@
 import AppKit
 import ApplicationServices
+import os
+
+private let insertionLog = Logger(subsystem: "local.michael.LocalFlow", category: "events")
 
 struct AccessibilityReadBatch {
     private let copyAttribute: (AXUIElement, CFString, UnsafeMutablePointer<CFTypeRef?>) -> AXError
@@ -27,6 +30,45 @@ struct AccessibilityReadBatch {
             failed = true
             return nil
         }
+    }
+}
+
+/// Finds what the user did to an inserted dictation: the field must still hold the exact text that
+/// surrounded the insertion, so only the dictated span is ever extracted.
+struct EditWindow: Equatable {
+    let prefix: String
+    let suffix: String
+
+    init?(original: String, range: NSRange) {
+        let ns = original as NSString
+        guard range.location >= 0, NSMaxRange(range) <= ns.length else { return nil }
+        prefix = ns.substring(to: range.location)
+        suffix = ns.substring(from: NSMaxRange(range))
+    }
+
+    /// A span is still the dictation only if it stays close to it, word for word (LCS similarity ≥ 0.7 and length within
+    /// ±50%). An empty field after Send, or the next message typed into the same field, is not an edit.
+    static func isEdit(of delivered: String, _ span: String) -> Bool {
+        let words = { (t: String) in t.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) }
+        let a = words(delivered), b = words(span)
+        guard !a.isEmpty, !b.isEmpty, Double(b.count) >= Double(a.count) * 0.5, Double(b.count) <= Double(a.count) * 1.5 + 2 else { return false }
+        var row = [Int](repeating: 0, count: b.count + 1)
+        for x in a {
+            var diagonal = 0
+            for (j, y) in b.enumerated() {
+                let above = row[j + 1]
+                row[j + 1] = x == y ? diagonal + 1 : max(row[j + 1], row[j])
+                diagonal = above
+            }
+        }
+        return 2 * Double(row[b.count]) / Double(a.count + b.count) >= 0.7
+    }
+
+    /// The dictated span as it is now, or nil when the surrounding text changed (sent, cleared, or moved).
+    func span(in value: String) -> String? {
+        let ns = value as NSString, p = (prefix as NSString).length, s = (suffix as NSString).length
+        guard ns.length >= p + s, value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
+        return ns.substring(with: NSRange(location: p, length: ns.length - p - s))
     }
 }
 
@@ -89,8 +131,15 @@ final class TextInsertion {
     private let pasteboard: NSPasteboard
     private var reads = AccessibilityReadBatch()
     private(set) var targetName: String?
+    /// Center of the captured field in Cocoa screen coordinates, used to show status on that display.
+    private(set) var targetCenter: NSPoint?
     private(set) var captureMessage = "Focus an editable text field in another app before dictating."
+    static let localFlowInFront = "LocalFlow’s window is in front. Click the text field you want, then press Right Option again."
     var onDelivery: ((String) -> Void)?
+    /// Opt-in: after a confirmed insertion, watch only the inserted span for the user's fixes.
+    var observeEdits: () -> Bool = { false }
+    var onEditsSettled: ((_ delivered: String, _ edited: String) -> Void)?
+    private var observation: (token: UUID, delivered: String, latest: String)?
     var busy: Bool { pendingPaste.token != nil }
     private var pendingPaste = PendingPaste()
 
@@ -159,21 +208,28 @@ final class TextInsertion {
 
     @discardableResult
     func capture() -> Bool {
-        targetPID = nil
-        targetField = nil
-        selection = nil
-        targetName = nil
-        reads.reset()
+        finishObservingEdits()
+        // A pending paste still owns its captured target; leave it intact.
         guard !busy else {
             captureMessage = "The previous paste is still finishing. Try dictation again in a moment."
             return false
         }
+        targetPID = nil
+        targetField = nil
+        selection = nil
+        targetName = nil
+        targetCenter = nil
+        reads.reset()
         guard isTrusted() else {
             captureMessage = "Enable LocalFlow in System Settings → Privacy & Security → Accessibility, then focus a text field."
             return false
         }
-        guard let app = frontmostApplication(), app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+        guard let app = frontmostApplication() else {
             captureMessage = "Focus an editable text field in another app before dictating."
+            return false
+        }
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            captureMessage = Self.localFlowInFront
             return false
         }
         guard let field = focusedField(app.processIdentifier) else {
@@ -204,8 +260,39 @@ final class TextInsertion {
         targetField = field
         selection = capturedSelection
         targetName = app.localizedName ?? "the focused app"
+        targetCenter = center(of: field)
         captureMessage = "Ready to insert into \(targetName!)."
         return true
+    }
+
+    /// At finish, follow the field the user is in now (as Wispr does): if a different editable, unprotected field is
+    /// focused, it becomes the destination and is revalidated before pasting like any capture. Otherwise the
+    /// original destination stays. Returns true when the destination changed.
+    @discardableResult
+    func retargetToFocusedField() -> Bool {
+        guard !busy, let pid = targetPID, let field = targetField else { return false }
+        if frontmostApplication()?.processIdentifier == pid {
+            reads.reset()
+            if let current = focusedField(pid), CFEqual(current, field) { return false }
+        }
+        let saved = (targetPID, targetField, selection, targetName, targetCenter, captureMessage)
+        guard capture() else {
+            (targetPID, targetField, selection, targetName, targetCenter, captureMessage) = saved
+            return false
+        }
+        insertionLog.log("destination moved to the field focused at finish: \(self.targetName ?? "unknown", privacy: .public)")
+        return true
+    }
+
+    private func center(of field: AXUIElement) -> NSPoint? {
+        var point = CGPoint.zero, size = CGSize.zero
+        guard let position = attribute(field, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+              AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              let extent = attribute(field, kAXSizeAttribute), CFGetTypeID(extent) == AXValueGetTypeID(),
+              AXValueGetValue(extent as! AXValue, .cgSize, &size),
+              let primary = NSScreen.screens.first else { return nil }
+        // Accessibility uses a top-left origin on the primary display; Cocoa uses bottom-left.
+        return NSPoint(x: point.x + size.width / 2, y: primary.frame.maxY - (point.y + size.height / 2))
     }
 
     private func validationMessage(pid: pid_t, original: AXUIElement) -> String? {
@@ -223,12 +310,34 @@ final class TextInsertion {
         return nil
     }
 
-    func insert(_ text: String) -> String {
+    /// Adds one leading space when the dictation would otherwise run into the previous word: "free?Yeah" → "free? Yeah".
+    /// Nothing is added at the start of a field, after whitespace, or after an opening bracket, quote, slash, or dash.
+    nonisolated static func joining(_ text: String, after previous: Character?) -> String {
+        guard let previous, !previous.isWhitespace, !"([{\"'“‘/-–—".contains(previous),
+              let first = text.first, first.isLetter || first.isNumber || "\"“(".contains(first) else { return text }
+        return " " + text
+    }
+
+    /// The character just before the insertion point. Editors that hide their text fall back to the end of
+    /// LocalFlow's own previous paste into the same field.
+    private func precedingCharacter(pid: pid_t, field: AXUIElement) -> Character? {
+        if let value = selection?.value, let range = selection?.range {
+            guard range.location > 0, range.location <= (value as NSString).length else { return nil }
+            return (value as NSString).substring(with: NSRange(location: range.location - 1, length: 1)).last
+        }
+        guard let last = lastPaste, last.pid == pid, CFEqual(last.field, field), Date().timeIntervalSince(last.time) < 600 else { return nil }
+        return last.text.last
+    }
+
+    private var lastPaste: (pid: pid_t, field: AXUIElement, text: String, time: Date)?
+
+    func insert(_ dictated: String) -> String {
         guard !busy else { return "Previous paste is still finishing. Use Copy text." }
         guard let pid = targetPID, let original = targetField else {
             return "Text ready. Automatic insertion needs Accessibility and a focused text field. Use Copy text."
         }
         if let message = validationMessage(pid: pid, original: original) { return message }
+        let text = Self.joining(dictated, after: precedingCharacter(pid: pid, field: original))
 
         let board = pasteboard
         var saved: [NSPasteboardItem] = []
@@ -269,22 +378,27 @@ final class TextInsertion {
         // Target the captured process; never simulate Return/Send.
         down.postToPid(pid)
         up.postToPid(pid)
+        lastPaste = (pid, original, text, Date())
         let deadline = DispatchTime.now() + 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline)
+        let window = selection.flatMap { s in s.value.flatMap { value in s.range.flatMap { EditWindow(original: value, range: $0) } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline, text: text, window: window)
         }
         return "Pasting into the original text field…"
     }
 
     private func checkDelivery(_ operation: UUID, pid: pid_t, field: AXUIElement,
-                               expected: PasteExpectation, deadline: DispatchTime) {
+                               expected: PasteExpectation, deadline: DispatchTime, text: String, window: EditWindow?) {
         guard pendingPaste.token == operation else { return }
         if expected.value != nil, DispatchTime.now() < deadline {
             reads.reset()
             if isTrusted(), frontmostApplication()?.processIdentifier == pid,
                let current = focusedField(pid), CFEqual(current, field), fieldIssue(current) == nil,
                expected.isConfirmed(by: attribute(current, kAXValueAttribute) as? String), !reads.failed {
-                if pendingPaste.complete(operation) { onDelivery?("Inserted transcript into the original text field.") }
+                if pendingPaste.complete(operation) {
+                    onDelivery?("Inserted transcript into the original text field.")
+                    if observeEdits(), let window { startObservingEdits(pid: pid, field: field, window: window, delivered: text) }
+                }
                 return
             }
         }
@@ -295,9 +409,40 @@ final class TextInsertion {
             if pendingPaste.complete(operation) { onDelivery?(message) }
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.1, deadline)) { [weak self] in
-            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline)
+        DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.05, deadline)) { [weak self] in
+            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline, text: text, window: window)
         }
+    }
+
+    /// Polls the same field every second for up to 90 s while the text around the insertion is unchanged.
+    /// Stops when the field is sent or cleared, focus moves, or the next dictation starts.
+    private func startObservingEdits(pid: pid_t, field: AXUIElement, window: EditWindow, delivered: String) {
+        finishObservingEdits()
+        let token = UUID()
+        observation = (token, delivered, delivered)
+        let deadline = Date().addingTimeInterval(90)
+        func poll() {
+            guard observation?.token == token else { return }
+            // Consent is checked before every read: turning learning off ends observation at once, unsaved.
+            guard observeEdits() else { observation = nil; return }
+            reads.reset()
+            guard Date() < deadline, frontmostApplication()?.processIdentifier == pid, let current = focusedField(pid), CFEqual(current, field),
+                  let value = attribute(current, kAXValueAttribute) as? String, let span = window.span(in: value),
+                  EditWindow.isEdit(of: delivered, span) else {
+                finishObservingEdits()
+                return
+            }
+            observation?.latest = span
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { poll() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { poll() }
+    }
+
+    func finishObservingEdits() {
+        guard let observation else { return }
+        self.observation = nil
+        guard observeEdits() else { return }
+        if observation.latest != observation.delivered { onEditsSettled?(observation.delivered, observation.latest) }
     }
 
     func restoreClipboardNow() { pendingPaste.restoreNow() }
