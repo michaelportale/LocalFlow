@@ -423,6 +423,8 @@ final class TextInsertion {
         let deadline = Date().addingTimeInterval(90)
         func poll() {
             guard observation?.token == token else { return }
+            // Consent is checked before every read: turning learning off ends observation at once, unsaved.
+            guard observeEdits() else { observation = nil; return }
             reads.reset()
             guard Date() < deadline, frontmostApplication()?.processIdentifier == pid, let current = focusedField(pid), CFEqual(current, field),
                   let value = attribute(current, kAXValueAttribute) as? String, let span = window.span(in: value),
@@ -439,6 +441,7 @@ final class TextInsertion {
     func finishObservingEdits() {
         guard let observation else { return }
         self.observation = nil
+        guard observeEdits() else { return }
         if observation.latest != observation.delivered { onEditsSettled?(observation.delivered, observation.latest) }
     }
 

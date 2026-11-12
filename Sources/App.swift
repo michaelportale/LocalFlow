@@ -620,8 +620,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func learn(delivered: String, edited: String) {
-        if let id = archiveID { try? archive.update(id) { $0.edited = edited } }
         guard UserDefaults.standard.bool(forKey: Self.learnDefaultsKey) else { return }
+        if let id = archiveID { try? archive.update(id) { $0.edited = edited } }
         let found = CorrectionSuggestions.derive(delivered: delivered, edited: edited)
         guard !found.isEmpty else { return }
         try? CorrectionSuggestions.record(found, existing: (try? CorrectionRules.load()) ?? [])
@@ -675,6 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if alert.runModal() != .alertFirstButtonReturn { learnToggle.state = .off; return }
         }
         UserDefaults.standard.set(learnToggle.state == .on, forKey: Self.learnDefaultsKey)
+        if learnToggle.state == .off { insertion.finishObservingEdits() }
     }
 
     @objc private func deleteArchive() {

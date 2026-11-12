@@ -538,3 +538,5 @@ meta["peak_rss_mb_after_run"] = peakRSSMB()
 meta["timing"] = summary(outLines)
 try? outHandle.close()
 writeMeta(meta)
+// A setup failure must fail the run, not look like a benchmark with zero clips.
+if meta["fatal_error"] != nil { exit(1) }

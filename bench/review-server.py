@@ -58,7 +58,7 @@ load();
 </script>"""
 
 
-def make_handler(name: str):
+def make_handler(name: str, port: int):
     sheet_path, key_path, answers_path = (DATA / f"{name}-{s}" for s in ("sheet.jsonl", "key.json", "answers.jsonl"))
     rows = [json.loads(l) for l in open(sheet_path)]
     rows.sort(key=lambda r: (r["duration"] > 15, r["duration"]))  # the ≤15 s target set first
@@ -76,7 +76,18 @@ def make_handler(name: str):
             self.end_headers()
             self.wfile.write(body)
 
+        def trusted(self) -> bool:
+            # Only this machine's own page: reject other Host names (DNS rebinding) and cross-site answer posts.
+            host_ok = self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+            origin = self.headers.get("Origin")
+            if not host_ok or (self.command == "POST" and origin not in (None, f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+                self.send(b"forbidden", "text/plain", 403)
+                return False
+            return True
+
         def do_GET(self):
+            if not self.trusted():
+                return
             if self.path == "/":
                 return self.send(PAGE.encode(), "text/html; charset=utf-8")
             if self.path == "/api/sheet":
@@ -88,6 +99,8 @@ def make_handler(name: str):
             self.send(b"not found", "text/plain", 404)
 
         def do_POST(self):
+            if not self.trusted():
+                return
             if self.path != "/api/answer":
                 return self.send(b"not found", "text/plain", 404)
             answers = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -109,4 +122,4 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=8765)
     a = p.parse_args()
     print(f"Blind review for {a.set}: http://127.0.0.1:{a.port}")
-    ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.set)).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.set, a.port)).serve_forever()

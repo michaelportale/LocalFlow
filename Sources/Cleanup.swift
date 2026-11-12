@@ -85,7 +85,8 @@ struct TranscriptCleanup {
 
     // MARK: Recognizer formatting quirks
 
-    private static let dottedTime = pattern(#"(?<=\b(?:at|by|until|till|from|before|after|around|about) )(\d{1,2})\.([0-5]\d)(?![\d.]\w)"#)
+    // Only clear time context ("at 2.30", "until 5.15"); "by 12.50 percent" or "about 2.50 dollars" stay decimals.
+    private static let dottedTime = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)(?!\s*(?:%|percent|per\b|points?\b|dollars?\b|euros?\b|pounds?\b|times\b|x\b|kg\b|lbs?\b|miles?\b|km\b|meters?\b|degrees?\b|million\b|billion\b))"#)
     private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
 
     /// "at 2.30" is a time.
@@ -174,7 +175,10 @@ struct TranscriptCleanup {
                     let bare = right.allSatisfy { Self.category($0.norm) == Self.category(left[k].norm) || Self.category($0.norm) == "number" }
                     let value = ns.substring(with: NSRange(location: right[0].range.location, length: NSMaxRange(right[right.count - 1].range) - right[0].range.location))
                     deletion = (left[k].range.location, restated || tail.isEmpty || !bare ? nil : value)
-                } else if strong, let s = restart(left, right, minimum: cue == "sorry" ? 3 : 2) {
+                } else if strong, let s = restart(left, right, minimum: cue == "sorry" ? 3 : 2),
+                          negations(in: ns.substring(to: left[s].range.location)) == 0 {
+                    // A negation before the restarted words ("Don't push it, no wait, push it now") would attach to
+                    // the repair and invert it, so such a restart is left as spoken.
                     deletion = (left[s].range.location, nil)
                 }
                 guard let deletion else { continue }

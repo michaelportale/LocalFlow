@@ -25,7 +25,9 @@ enum RecognizerChoice: String, CaseIterable {
     static let defaultsKey = "recognizer"
     static var current: RecognizerChoice {
         // Default to Parakeet only once its model is on disk; an explicit choice always wins.
-        RecognizerChoice(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? (ParakeetEngine.isInstalled ? .parakeet : .apple)
+        // A saved Parakeet choice cannot apply to a build without it (LOCALFLOW_NO_PARAKEET=1).
+        guard ParakeetEngine.isAvailable else { return .apple }
+        return RecognizerChoice(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? (ParakeetEngine.isInstalled ? .parakeet : .apple)
     }
     var title: String { self == .apple ? "Apple Dictation (built in)" : "Parakeet v2 (on-device, needs download)" }
 }
