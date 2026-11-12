@@ -51,7 +51,8 @@ async function save(){
     if(!c){alert('Mark every option first.');return;}
     answers.push({clip:row.clip,letter:l,verdict:c.value,note:document.getElementById('note-'+l).value});
   }
-  await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(answers)});
+  let r; try { r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(answers)}); } catch(e) {}
+  if(!r||!r.ok){alert('Could not save these answers (server said '+(r?r.status:'no response')+'). Nothing was lost on this page; fix the server and press Save again.');return;}
   answers.forEach(a=>done.add(a.clip+'|'+a.letter)); i++; next();
 }
 load();
@@ -80,7 +81,9 @@ def make_handler(name: str, port: int):
             # Only this machine's own page: reject other Host names (DNS rebinding) and cross-site answer posts.
             host_ok = self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
             origin = self.headers.get("Origin")
-            if not host_ok or (self.command == "POST" and origin not in (None, f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+            # Any loopback origin is this Mac (a local preview proxy has its own port); other sites are refused.
+            origin_ok = origin is None or __import__("re").fullmatch(r"http://(127\.0\.0\.1|localhost)(:\d+)?", origin) is not None
+            if not host_ok or (self.command == "POST" and not origin_ok):
                 self.send(b"forbidden", "text/plain", 403)
                 return False
             return True
