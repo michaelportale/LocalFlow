@@ -27,13 +27,11 @@ enum CleanupChecks {
         expect("Don't push it, no wait, push it now.", "Don't push it, no wait, push it now.", "a restart after a negation is left as spoken")
         expect("Revenue grew by 12.50 percent.", "Revenue grew by 12.50 percent.", "decimals after by are not times")
         expect("It costs about 2.50 dollars.", "It costs about 2.50 dollars.", "prices are not times")
-        expect("Meet at 2.30 tomorrow.", "Meet at 2:30 tomorrow.", "a clear time is still fixed")
+        expect("Meet at 2.30 tomorrow.", "Meet at 2.30 tomorrow.", "numbers are pasted as recognized, never rewritten as times")
         expect("Shares closed at 12.50.", "Shares closed at 12.50.", "a bare decimal after at stays a number")
-        expect("Call me at 4.15 pm.", "Call me at 4:15 pm.", "am/pm marks a time")
         expect("The stock closed at 12.50 today.", "The stock closed at 12.50 today.", "an amount sentence keeps its decimal even with a day word")
         expect("The meeting budget is capped at 12.50 dollars.", "The meeting budget is capped at 12.50 dollars.", "amount words win over scheduling words")
         expect("At our meeting we upgrade at 1.25 to fix it.", "At our meeting we upgrade at 1.25 to fix it.", "a version number is never a time")
-        expect("Let's meet at 2.30 on Friday.", "Let's meet at 2:30 on Friday.", "on a weekday marks a time")
         expect("Run scripts/um.py now.", "Run scripts/um.py now.", "fillers are never removed inside a path")
         expect("Open uh.md and the um_test file.", "Open uh.md and the um_test file.", "or inside a file name")
         expect("We tried, um. It failed.", "We tried. It failed.", "a filler before a sentence end is still removed")
@@ -85,7 +83,7 @@ enum CleanupChecks {
         expect("We scored 3. They scored 2.", "We scored 3. They scored 2.", "a number ending a sentence is not an enumerator")
 
         // Recognizer quirks.
-        expect("Let's meet Wednesday at 2.30", "Let's meet Wednesday at 2:30.", "dotted time and missing final period")
+        expect("Let's meet Wednesday at 2.30", "Let's meet Wednesday at 2.30.", "missing final period; the number is unchanged")
         expect("Can you check the logs for the failed build", "Can you check the logs for the failed build?", "missing question mark")
         expect("The version is 2.30 now.", "The version is 2.30 now.", "decimal numbers are not times")
         expect("Going", "Going", "one-word dictation is left alone")

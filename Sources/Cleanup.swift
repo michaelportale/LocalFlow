@@ -34,7 +34,7 @@ struct TranscriptCleanup {
 
     func clean(_ raw: String) -> Result {
         var edits: [CleanupEdit] = []
-        var text = Self.times(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         for rule in rules { text = rule.apply(to: text, edits: &edits) }
         for term in spokenTerms { text = term.apply(to: text, edits: &edits) }
         text = NameTerm.apply(nameTerms, to: text, edits: &edits)
@@ -85,18 +85,7 @@ struct TranscriptCleanup {
 
     // MARK: Recognizer formatting quirks
 
-    // A dotted number is a time only right next to a time marker: "Wednesday at 2.30", "at 4.15 pm", "at 2.30 tomorrow".
-    // Anything else ("closed at 12.50 today", "upgrade at 1.25", "12.50 percent") stays as spoken.
-    private static let dottedTimeAfterDay = pattern(#"(?<=\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight) (?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)"#)
-    private static let dottedTimeBeforeMarker = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?=\s*(?:[ap]\.?m\b|o'clock\b|(?:tomorrow|tonight)\b|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b))"#)
-    private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
 
-    /// "at 2.30" is a time.
-    static func times(_ text: String) -> String {
-        [dottedTimeAfterDay, dottedTimeBeforeMarker].reduce(text) { text, regex in
-            regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1:$2")
-        }
-    }
 
 
     // A dictation that stops on one of these was cut off mid-thought; a period would hide that.
@@ -112,6 +101,7 @@ struct TranscriptCleanup {
 
     // MARK: Fillers and false starts
 
+    private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
     // Never inside a path or file name: "scripts/um.py" keeps its "um".
     private static let filler = pattern(#"(?<![\w./\\-])(?:um+|uh+|uhm|erm)(?![\w'’-]|[./\\][\w])\s*,?"#)
 
