@@ -46,6 +46,15 @@ struct EditWindow: Equatable {
         suffix = ns.substring(from: NSMaxRange(range))
     }
 
+    /// A span is still the dictation (possibly fixed) only if it keeps at least half of the delivered words.
+    /// An empty field after Send, or the next message typed into it, is not an edit.
+    static func isEdit(of delivered: String, _ span: String) -> Bool {
+        let words = { (t: String) in t.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) }
+        let original = words(delivered), now = Set(words(span))
+        guard !original.isEmpty, !now.isEmpty else { return false }
+        return Double(original.filter(now.contains).count) >= Double(original.count) / 2
+    }
+
     /// The dictated span as it is now, or nil when the surrounding text changed (sent, cleared, or moved).
     func span(in value: String) -> String? {
         let ns = value as NSString, p = (prefix as NSString).length, s = (suffix as NSString).length
@@ -407,7 +416,8 @@ final class TextInsertion {
             guard observation?.token == token else { return }
             reads.reset()
             guard Date() < deadline, frontmostApplication()?.processIdentifier == pid, let current = focusedField(pid), CFEqual(current, field),
-                  let value = attribute(current, kAXValueAttribute) as? String, let span = window.span(in: value) else {
+                  let value = attribute(current, kAXValueAttribute) as? String, let span = window.span(in: value),
+                  EditWindow.isEdit(of: delivered, span) else {
                 finishObservingEdits()
                 return
             }

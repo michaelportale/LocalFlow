@@ -44,6 +44,9 @@ MainActor.assumeIsolated {
     precondition(["Last dictation", "Finish setup to dictate"].contains(initialReceipt.stringValue), "The empty state must not expose a raw setup summary as a result")
     let initialCopy = initialElements.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "copyTranscript" }!
     precondition(!initialCopy.isEnabled, "No recovery action is offered before a transcript exists")
+    let toggles = initialElements.compactMap { $0 as? NSButton }
+    precondition(toggles.first { $0.identifier?.rawValue == "cleanupToggle" }?.state == .on && toggles.first { $0.identifier?.rawValue == "boostToggle" }?.state == .on,
+                 "Setup checkboxes show the registered defaults on first launch")
     precondition(initialElements.contains { $0.identifier?.rawValue == "transcriptSurface" }, "Recovery text has a distinct readable inset")
     window.orderOut(nil)
     delegate.toggle()

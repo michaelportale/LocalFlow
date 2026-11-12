@@ -45,6 +45,7 @@ actor ParakeetEngine {
     private var loading: Task<AsrManager, Error>?
     private var booster: VocabularyBoostingSession?
     private var boostTerms: [String] = []
+    private var boostLoading: [String]?
     private var boostWords: Set<String> = []
 
     var isLoaded: Bool { manager != nil }
@@ -59,8 +60,11 @@ actor ParakeetEngine {
 
     /// Prepares acoustic boosting for these vocabulary terms, or turns it off for an empty list. Offline only.
     func setBoostTerms(_ terms: [String]) async {
-        // The same list while a load is in flight (actor reentrancy) must not start a second load.
-        guard terms != boostTerms else { return }
+        // The same list while a load is in flight (actor reentrancy) must not start a second load,
+        // but a list that has no booster yet (model downloaded since) loads again.
+        guard terms != boostLoading, terms != boostTerms || (booster == nil && !terms.isEmpty) else { return }
+        boostLoading = terms
+        defer { if boostLoading == terms { boostLoading = nil } }
         boostTerms = terms
         boostWords = Set(terms.flatMap { $0.lowercased().split(separator: " ").map(String.init) })
         booster = nil

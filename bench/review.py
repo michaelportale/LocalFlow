@@ -25,6 +25,11 @@ def paths(name: str):
 
 
 def prepare(args) -> None:
+    _, _, answers_path = paths(args.set)
+    if answers_path.exists() and answers_path.stat().st_size > 0:
+        if not args.force:
+            raise SystemExit(f"{answers_path.name} already has answers for the current sheet. Score them first, or pass --force to archive them and start over.")
+        answers_path.rename(answers_path.with_name(f"{args.set}-answers-{int(__import__('time').time())}.jsonl"))
     manifest = [json.loads(l) for l in open(DATA / "manifest.jsonl")]
     clips = [m for m in manifest if m["set"] == args.set]
     run_dir = Path(args.runs)
@@ -114,5 +119,6 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--runs", default=str(DATA / "runs"), help="directory with apple/parakeet(.cleaned).jsonl")
     p.add_argument("--no-audio", action="store_true")
+    p.add_argument("--force", action="store_true", help="prepare: archive existing answers instead of refusing")
     a = p.parse_args()
     {"prepare": prepare, "review": review, "export": export, "summary": summarize}[a.command](a)

@@ -202,6 +202,7 @@ struct ClipResult {
 }
 
 var outLines: [ClipResult] = []
+try? FileManager.default.createDirectory(at: URL(fileURLWithPath: options.out).deletingLastPathComponent(), withIntermediateDirectories: true)
 FileManager.default.createFile(atPath: options.out, contents: nil)
 guard let outHandle = FileHandle(forWritingAtPath: options.out) else { fail("cannot open \(options.out)") }
 

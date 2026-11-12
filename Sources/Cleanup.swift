@@ -106,7 +106,8 @@ struct TranscriptCleanup {
 
     // MARK: Fillers and false starts
 
-    private static let filler = pattern(#"(?<![\w-])(?:um+|uh+|uhm|erm)(?![\w'’-])\s*,?"#)
+    // Never inside a path or file name: "scripts/um.py" keeps its "um".
+    private static let filler = pattern(#"(?<![\w./\\-])(?:um+|uh+|uhm|erm)(?![\w'’-]|[./\\][\w])\s*,?"#)
 
     // Discourse fillers only when set off by commas on both sides: "and, you know, he" / "it was, like, fine".
     private static let isolatedFiller = pattern(#",\s*(?:you know|like)\s*,(?=\s)"#)
@@ -170,7 +171,9 @@ struct TranscriptCleanup {
                     let tail = Array(left[(k + 1)...])
                     let restated = right.dropFirst().prefix(tail.count).map(\.norm) == tail.map(\.norm)
                     // Keep the unit only when the repair is a bare value ("five seconds, I mean eight").
-                    deletion = (left[k].range.location, restated || tail.isEmpty || right.count > 1 ? nil : right[0].text)
+                    let bare = right.allSatisfy { Self.category($0.norm) == Self.category(left[k].norm) || Self.category($0.norm) == "number" }
+                    let value = ns.substring(with: NSRange(location: right[0].range.location, length: NSMaxRange(right[right.count - 1].range) - right[0].range.location))
+                    deletion = (left[k].range.location, restated || tail.isEmpty || !bare ? nil : value)
                 } else if strong, let s = restart(left, right, minimum: cue == "sorry" ? 3 : 2) {
                     deletion = (left[s].range.location, nil)
                 }
@@ -182,10 +185,12 @@ struct TranscriptCleanup {
                 var result: String
                 if let replacement = deletion.keep {
                     // "five seconds, I mean eight" keeps the unit spoken only before the cue.
-                    let k = left.firstIndex { $0.range.location == deletion.start }!
-                    let afterItem = NSMaxRange(left[k].range)
+                    // The replaced value may span several words ("twenty five"); keep the words after it.
+                    var j = left.firstIndex { $0.range.location == deletion.start }!
+                    while j + 1 < left.count, Self.category(left[j + 1].norm) == "number" { j += 1 }
+                    let afterItem = NSMaxRange(left[j].range)
                     result = ns.substring(to: deletion.start) + replacement + ns.substring(with: NSRange(location: afterItem, length: match.range.location - afterItem))
-                        + ns.substring(from: NSMaxRange(right[0].range))
+                        + ns.substring(from: NSMaxRange(right[right.count - 1].range))
                 } else {
                     result = ns.substring(to: deletion.start) + repair
                 }
@@ -205,7 +210,10 @@ struct TranscriptCleanup {
             return p
         }
         guard let category = category(right[0].norm) else { return nil }
-        return left.indices.suffix(3).last { Self.category(left[$0].norm) == category }
+        guard var k = left.indices.suffix(3).last(where: { Self.category(left[$0].norm) == category }) else { return nil }
+        // A spoken number spans several words ("twenty five"); replace all of it, not just its last word.
+        while category == "number" || category == "ordinal", k > 0, let previous = Self.category(left[k - 1].norm), previous == "number" { k -= 1 }
+        return k
     }
 
     /// Start of a restarted clause: the repair repeats the clause's opening words.

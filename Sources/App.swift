@@ -71,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // Defaults first: Setup checkboxes read them while the window is built.
+        UserDefaults.standard.register(defaults: [Self.cleanupDefaultsKey: true, DictationArchive.enabledKey: false, Self.learnDefaultsKey: false,
+                                                  ParakeetEngine.boostDefaultsKey: true])
         microphoneIndicator = MicrophoneIndicator()
         microphoneIndicator.preferredScreen = { [weak self] in
             guard let self, !self.isPreview, let center = self.insertion.targetCenter else { return nil }
@@ -78,8 +81,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         buildWindow()
         buildMenu()
-        UserDefaults.standard.register(defaults: [Self.cleanupDefaultsKey: true, DictationArchive.enabledKey: false, Self.learnDefaultsKey: false,
-                                                  ParakeetEngine.boostDefaultsKey: true])
         dictation.keepsAudio = { UserDefaults.standard.bool(forKey: DictationArchive.enabledKey) }
         insertion.observeEdits = { UserDefaults.standard.bool(forKey: Self.learnDefaultsKey) }
         insertion.onEditsSettled = { [weak self] delivered, edited in self?.learn(delivered: delivered, edited: edited) }
@@ -665,6 +666,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func toggleLearning() {
+        if learnToggle.state == .on {
+            let alert = NSAlert()
+            alert.messageText = "Learn from your fixes?"
+            alert.informativeText = "After each confirmed insertion, LocalFlow will re-read only the inserted text in that field every 2 seconds for up to 90 seconds, and turn small name fixes into suggestions you review. Nothing is applied automatically."
+            alert.addButton(withTitle: "Learn from fixes")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() != .alertFirstButtonReturn { learnToggle.state = .off; return }
+        }
         UserDefaults.standard.set(learnToggle.state == .on, forKey: Self.learnDefaultsKey)
     }
 

@@ -69,9 +69,14 @@ def close(args) -> None:
     if not path:
         raise SystemExit("No open round.")
     r = json.loads(path.read_text())
-    reviewed = set()
-    for f in REVIEW.glob("localflow-holdout-answers.jsonl") if REVIEW.exists() else []:
-        reviewed |= {json.loads(l)["clip"] for l in open(f)}
+    # A held-out clip is consumed only when every option on its review sheet was judged.
+    answered = {}
+    answers, sheet = REVIEW / "localflow-holdout-answers.jsonl", REVIEW / "localflow-holdout-sheet.jsonl"
+    if answers.exists():
+        for a in map(json.loads, open(answers)):
+            answered.setdefault(a["clip"], set()).add(a["letter"])
+    options = {r["clip"]: set(r["options"]) for r in map(json.loads, open(sheet))} if sheet.exists() else {}
+    reviewed = {c for c, letters in options.items() if letters and letters <= answered.get(c, set())}
     holdout = r["holdout"] if args.all else [i for i in r["holdout"] if i in reviewed]
     ids = r["dev"] + holdout
     with open(ARCHIVE / "consumed.txt", "a") as out:

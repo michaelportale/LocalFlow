@@ -51,7 +51,10 @@ struct DictationArchive {
     func save(_ entry: Entry, samples: [Float]) throws {
         try prepareDirectory()
         try Self.wav(samples).write(to: url(entry.id, "wav"), options: .atomic)
-        try write(entry)
+        do { try write(entry) } catch {
+            try? FileManager.default.removeItem(at: url(entry.id, "wav"))
+            throw error
+        }
         _ = try? prune()
     }
 
@@ -89,6 +92,13 @@ struct DictationArchive {
             } else {
                 remaining.append((entry, size(of: entry.id)))
             }
+        }
+        // Audio whose metadata never got written (crash, full disk) would escape the caps: delete it.
+        let known = Set(remaining.map(\.0.id))
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension == "wav" && !known.contains(file.deletingPathExtension().lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+            removed += 1
         }
         var total = remaining.reduce(Int64(0)) { $0 + $1.1 }
         for (entry, bytes) in remaining where total > maxBytes {

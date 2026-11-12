@@ -57,6 +57,16 @@ enum ArchiveChecks {
         let middle = EditWindow(original: "Start  end", range: NSRange(location: 6, length: 0))!
         check(middle.span(in: "Start Codex skills end") == "Codex skills", "suffix text is respected")
 
+        check(EditWindow.isEdit(of: "Jordan Tyson looked great.", "Jordyn Tyson looked great."), "a fix of the dictation is an edit")
+        check(!EditWindow.isEdit(of: "Jordan Tyson looked great.", ""), "a field cleared by Send is not an edit")
+        check(!EditWindow.isEdit(of: "Jordan Tyson looked great.", "Completely different next message here"), "the next message typed into the field is not an edit")
+        let orphan = root.appendingPathComponent("orphan-test")
+        let orphans = DictationArchive(directory: orphan)
+        try orphans.save(entry("kept", created: now), samples: samples)
+        try Data([0, 1, 2]).write(to: orphan.appendingPathComponent("lost.wav"))
+        check(try orphans.prune(now: now) == 1 && !FileManager.default.fileExists(atPath: orphan.appendingPathComponent("lost.wav").path)
+              && orphans.entries().map(\.id) == ["kept"], "audio without metadata cannot escape retention")
+
         // Suggestions come from the user's own small fixes, never from rewrites.
         let ordinary: (String) -> Bool = { ["tape", "looked", "great", "the", "and", "sent", "message", "send", "it", "now", "tyson"].contains($0) }
         check(CorrectionSuggestions.derive(delivered: "Jordan Tyson looked great.", edited: "Jordyn Tyson looked great.", isOrdinaryWord: ordinary)
