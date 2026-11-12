@@ -86,8 +86,10 @@ struct TranscriptCleanup {
     // MARK: Recognizer formatting quirks
 
     private static let dottedTime = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)"#)
-    // A dotted number is a time only when its sentence says so; "closed at 12.50" or "by 12.50 percent" stay decimals.
-    private static let timeContext = pattern(#"\b(?:[ap]\.?m\b|o'clock|sharp|today|tomorrow|tonight|morning|afternoon|evening|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|meet|meeting|call|standup|appointment)\b"#)
+    // A dotted number is a time only when its sentence schedules something ("meet Wednesday at 2.30", "at 4.15 pm")
+    // and says nothing about amounts; "closed at 12.50 today" or "by 12.50 percent" stay decimals.
+    private static let timeContext = pattern(#"\b(?:[ap]\.?m\b|o'clock|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|meet|meeting|standup|appointment|call me|call you|call us|reminder|remind)\b"#)
+    private static let amountContext = pattern(#"[$€£%]|\b(?:percent|price|prices|cost|costs|closed|close|opened|stock|stocks|shares|revenue|rate|grew|fell|dropped|rose|dollars?|euros?|pounds?|cents?|points?|score|average|mph|km|miles?|degrees?)\b"#)
     private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
 
     /// "at 2.30" is a time.
@@ -99,7 +101,7 @@ struct TranscriptCleanup {
                                             range: NSRange(location: 0, length: max(0, match.range.location - 1))).upperBoundOrZero
             let end = ns.rangeOfCharacter(from: CharacterSet(charactersIn: "!?\n"), range: NSRange(location: NSMaxRange(match.range), length: ns.length - NSMaxRange(match.range))).location
             let sentence = NSRange(location: start, length: (end == NSNotFound ? ns.length : end) - start)
-            guard timeContext.firstMatch(in: text, range: sentence) != nil else { continue }
+            guard timeContext.firstMatch(in: text, range: sentence) != nil, amountContext.firstMatch(in: text, range: sentence) == nil else { continue }
             result = (result as NSString).replacingCharacters(in: NSRange(location: match.range.location + match.range(at: 1).length, length: 1), with: ":")
         }
         return result
