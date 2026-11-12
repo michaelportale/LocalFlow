@@ -46,13 +46,22 @@ struct EditWindow: Equatable {
         suffix = ns.substring(from: NSMaxRange(range))
     }
 
-    /// A span is still the dictation (possibly fixed) only if it keeps at least half of the delivered words.
-    /// An empty field after Send, or the next message typed into it, is not an edit.
+    /// A span is still the dictation only if it stays close to it, word for word (LCS similarity ≥ 0.7 and length within
+    /// ±50%). An empty field after Send, or the next message typed into the same field, is not an edit.
     static func isEdit(of delivered: String, _ span: String) -> Bool {
         let words = { (t: String) in t.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) }
-        let original = words(delivered), now = Set(words(span))
-        guard !original.isEmpty, !now.isEmpty else { return false }
-        return Double(original.filter(now.contains).count) >= Double(original.count) / 2
+        let a = words(delivered), b = words(span)
+        guard !a.isEmpty, !b.isEmpty, Double(b.count) >= Double(a.count) * 0.5, Double(b.count) <= Double(a.count) * 1.5 + 2 else { return false }
+        var row = [Int](repeating: 0, count: b.count + 1)
+        for x in a {
+            var diagonal = 0
+            for (j, y) in b.enumerated() {
+                let above = row[j + 1]
+                row[j + 1] = x == y ? diagonal + 1 : max(row[j + 1], row[j])
+                diagonal = above
+            }
+        }
+        return 2 * Double(row[b.count]) / Double(a.count + b.count) >= 0.7
     }
 
     /// The dictated span as it is now, or nil when the surrounding text changed (sent, cleared, or moved).
@@ -405,7 +414,7 @@ final class TextInsertion {
         }
     }
 
-    /// Polls the same field every 2 s for up to 90 s while the text around the insertion is unchanged.
+    /// Polls the same field every second for up to 90 s while the text around the insertion is unchanged.
     /// Stops when the field is sent or cleared, focus moves, or the next dictation starts.
     private func startObservingEdits(pid: pid_t, field: AXUIElement, window: EditWindow, delivered: String) {
         finishObservingEdits()
@@ -422,9 +431,9 @@ final class TextInsertion {
                 return
             }
             observation?.latest = span
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { poll() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { poll() }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { poll() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { poll() }
     }
 
     func finishObservingEdits() {

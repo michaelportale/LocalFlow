@@ -23,6 +23,7 @@ enum CleanupChecks {
         expect("Set the timeout to 5 seconds, I mean 8.", "Set the timeout to 8 seconds.", "number keeps the unit spoken only before the cue")
         expect("Set the timeout to twenty five seconds, I mean thirty seconds.", "Set the timeout to thirty seconds.", "a multiword number is replaced whole")
         expect("Set the timeout to twenty five seconds, I mean thirty five.", "Set the timeout to thirty five seconds.", "a multiword repair keeps the unit")
+        expect("It costs a hundred and twenty, sorry, thirty dollars.", "It costs a hundred and twenty, sorry, thirty dollars.", "a number with unclear bounds stays as spoken")
         expect("Run scripts/um.py now.", "Run scripts/um.py now.", "fillers are never removed inside a path")
         expect("Open uh.md and the um_test file.", "Open uh.md and the um_test file.", "or inside a file name")
         expect("We tried, um. It failed.", "We tried. It failed.", "a filler before a sentence end is still removed")

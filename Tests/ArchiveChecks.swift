@@ -60,6 +60,8 @@ enum ArchiveChecks {
         check(EditWindow.isEdit(of: "Jordan Tyson looked great.", "Jordyn Tyson looked great."), "a fix of the dictation is an edit")
         check(!EditWindow.isEdit(of: "Jordan Tyson looked great.", ""), "a field cleared by Send is not an edit")
         check(!EditWindow.isEdit(of: "Jordan Tyson looked great.", "Completely different next message here"), "the next message typed into the field is not an edit")
+        check(!EditWindow.isEdit(of: "I think we should ship it today.", "I think we should test it first before anything else ships."), "a new message reusing common words is not an edit")
+        check(EditWindow.isEdit(of: "Send it to Carnell tape.", "Send it to Carnell Tate."), "a one-word name fix is an edit")
         let orphan = root.appendingPathComponent("orphan-test")
         let orphans = DictationArchive(directory: orphan)
         try orphans.save(entry("kept", created: now), samples: samples)

@@ -669,7 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if learnToggle.state == .on {
             let alert = NSAlert()
             alert.messageText = "Learn from your fixes?"
-            alert.informativeText = "After each confirmed insertion, LocalFlow will re-read only the inserted text in that field every 2 seconds for up to 90 seconds, and turn small name fixes into suggestions you review. Nothing is applied automatically."
+            alert.informativeText = "After each confirmed insertion, LocalFlow will re-read only the inserted text in that field every second for up to 90 seconds, and turn small name fixes into suggestions you review. Nothing is applied automatically."
             alert.addButton(withTitle: "Learn from fixes")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() != .alertFirstButtonReturn { learnToggle.state = .off; return }

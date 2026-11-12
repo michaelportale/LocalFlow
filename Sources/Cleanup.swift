@@ -213,6 +213,8 @@ struct TranscriptCleanup {
         guard var k = left.indices.suffix(3).last(where: { Self.category(left[$0].norm) == category }) else { return nil }
         // A spoken number spans several words ("twenty five"); replace all of it, not just its last word.
         while category == "number" || category == "ordinal", k > 0, let previous = Self.category(left[k - 1].norm), previous == "number" { k -= 1 }
+        // "a hundred and twenty": the number's start is unclear, so leave the correction as spoken.
+        if category == "number" || category == "ordinal", k >= 2, ["and", "a"].contains(left[k - 1].norm), Self.category(left[k - 2].norm) == "number" { return nil }
         return k
     }
 
