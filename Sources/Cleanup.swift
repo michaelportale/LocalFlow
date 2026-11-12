@@ -85,13 +85,24 @@ struct TranscriptCleanup {
 
     // MARK: Recognizer formatting quirks
 
-    // Only clear time context ("at 2.30", "until 5.15"); "by 12.50 percent" or "about 2.50 dollars" stay decimals.
-    private static let dottedTime = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)(?!\s*(?:%|percent|per\b|points?\b|dollars?\b|euros?\b|pounds?\b|times\b|x\b|kg\b|lbs?\b|miles?\b|km\b|meters?\b|degrees?\b|million\b|billion\b))"#)
+    private static let dottedTime = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)"#)
+    // A dotted number is a time only when its sentence says so; "closed at 12.50" or "by 12.50 percent" stay decimals.
+    private static let timeContext = pattern(#"\b(?:[ap]\.?m\b|o'clock|sharp|today|tomorrow|tonight|morning|afternoon|evening|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|meet|meeting|call|standup|appointment)\b"#)
     private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
 
     /// "at 2.30" is a time.
     static func times(_ text: String) -> String {
-        dottedTime.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1:$2")
+        let ns = text as NSString
+        var result = text
+        for match in dottedTime.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let start = ns.rangeOfCharacter(from: CharacterSet(charactersIn: ".!?\n"), options: .backwards,
+                                            range: NSRange(location: 0, length: max(0, match.range.location - 1))).upperBoundOrZero
+            let end = ns.rangeOfCharacter(from: CharacterSet(charactersIn: "!?\n"), range: NSRange(location: NSMaxRange(match.range), length: ns.length - NSMaxRange(match.range))).location
+            let sentence = NSRange(location: start, length: (end == NSNotFound ? ns.length : end) - start)
+            guard timeContext.firstMatch(in: text, range: sentence) != nil else { continue }
+            result = (result as NSString).replacingCharacters(in: NSRange(location: match.range.location + match.range(at: 1).length, length: 1), with: ":")
+        }
+        return result
     }
 
     // A dictation that stops on one of these was cut off mid-thought; a period would hide that.
@@ -473,4 +484,8 @@ struct TranscriptCleanup {
         }
         return ns as String
     }
+}
+
+private extension NSRange {
+    var upperBoundOrZero: Int { location == NSNotFound ? 0 : NSMaxRange(self) }
 }

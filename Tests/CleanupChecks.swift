@@ -28,6 +28,8 @@ enum CleanupChecks {
         expect("Revenue grew by 12.50 percent.", "Revenue grew by 12.50 percent.", "decimals after by are not times")
         expect("It costs about 2.50 dollars.", "It costs about 2.50 dollars.", "prices are not times")
         expect("Meet at 2.30 tomorrow.", "Meet at 2:30 tomorrow.", "a clear time is still fixed")
+        expect("Shares closed at 12.50.", "Shares closed at 12.50.", "a bare decimal after at stays a number")
+        expect("Call me at 4.15 pm.", "Call me at 4:15 pm.", "am/pm marks a time")
         expect("Run scripts/um.py now.", "Run scripts/um.py now.", "fillers are never removed inside a path")
         expect("Open uh.md and the um_test file.", "Open uh.md and the um_test file.", "or inside a file name")
         expect("We tried, um. It failed.", "We tried. It failed.", "a filler before a sentence end is still removed")
