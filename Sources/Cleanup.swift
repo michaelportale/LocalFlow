@@ -85,27 +85,19 @@ struct TranscriptCleanup {
 
     // MARK: Recognizer formatting quirks
 
-    private static let dottedTime = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)"#)
-    // A dotted number is a time only when its sentence schedules something ("meet Wednesday at 2.30", "at 4.15 pm")
-    // and says nothing about amounts; "closed at 12.50 today" or "by 12.50 percent" stay decimals.
-    private static let timeContext = pattern(#"\b(?:[ap]\.?m\b|o'clock|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|meet|meeting|standup|appointment|call me|call you|call us|reminder|remind)\b"#)
-    private static let amountContext = pattern(#"[$€£%]|\b(?:percent|price|prices|cost|costs|closed|close|opened|stock|stocks|shares|revenue|rate|grew|fell|dropped|rose|dollars?|euros?|pounds?|cents?|points?|score|average|mph|km|miles?|degrees?)\b"#)
+    // A dotted number is a time only right next to a time marker: "Wednesday at 2.30", "at 4.15 pm", "at 2.30 tomorrow".
+    // Anything else ("closed at 12.50 today", "upgrade at 1.25", "12.50 percent") stays as spoken.
+    private static let dottedTimeAfterDay = pattern(#"(?<=\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight) (?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?![\d.]\w)"#)
+    private static let dottedTimeBeforeMarker = pattern(#"(?<=\b(?:at|until|till) )([01]?\d|2[0-3])\.([0-5]\d)(?=\s*(?:[ap]\.?m\b|o'clock\b|(?:tomorrow|tonight)\b|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b))"#)
     private static let questionStart = pattern(#"^(?:can|could|would|will|should|do|does|did|is|are|was|were|what|why|how|when|where|which|who|whose|have|has|shall|may)\b"#)
 
     /// "at 2.30" is a time.
     static func times(_ text: String) -> String {
-        let ns = text as NSString
-        var result = text
-        for match in dottedTime.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
-            let start = ns.rangeOfCharacter(from: CharacterSet(charactersIn: ".!?\n"), options: .backwards,
-                                            range: NSRange(location: 0, length: max(0, match.range.location - 1))).upperBoundOrZero
-            let end = ns.rangeOfCharacter(from: CharacterSet(charactersIn: "!?\n"), range: NSRange(location: NSMaxRange(match.range), length: ns.length - NSMaxRange(match.range))).location
-            let sentence = NSRange(location: start, length: (end == NSNotFound ? ns.length : end) - start)
-            guard timeContext.firstMatch(in: text, range: sentence) != nil, amountContext.firstMatch(in: text, range: sentence) == nil else { continue }
-            result = (result as NSString).replacingCharacters(in: NSRange(location: match.range.location + match.range(at: 1).length, length: 1), with: ":")
+        [dottedTimeAfterDay, dottedTimeBeforeMarker].reduce(text) { text, regex in
+            regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1:$2")
         }
-        return result
     }
+
 
     // A dictation that stops on one of these was cut off mid-thought; a period would hide that.
     private static let danglingWords: Set<String> = ["the", "a", "an", "and", "or", "but", "to", "of", "with", "for", "in", "on", "at", "by", "from", "that", "how", "my", "your", "is", "was", "so", "if", "because"]
@@ -486,8 +478,4 @@ struct TranscriptCleanup {
         }
         return ns as String
     }
-}
-
-private extension NSRange {
-    var upperBoundOrZero: Int { location == NSNotFound ? 0 : NSMaxRange(self) }
 }
