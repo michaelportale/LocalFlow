@@ -23,6 +23,6 @@ $BIN score $OUT/items.jsonl $OUT/apple-v2-reused-max1.jsonl "apple repair-v2 reu
 for i in 1 2 3; do $BIN apple $OUT/items.jsonl $OUT/apple-cold-$i.jsonl repair-v2 cold greedy max1; sleep 20; done 2>&1 | grep ' ms '
 
 # B. Qwen3-0.6B-4bit via MLX (already on disk; offline).
-HF_HOME=$HOME/Projects/local-model-lab/models/huggingface HF_HUB_OFFLINE=1 \
-  $HOME/Projects/local-model-lab/.venv/bin/python bench/llm-edits/qwen.py $OUT/items.jsonl $OUT/qwen.jsonl 2>$OUT/qwen.log
+HF_HOME="$HOME/Projects/local-model-lab/models/huggingface" HF_HUB_OFFLINE=1 \
+  "$HOME/Projects/local-model-lab/.venv/bin/python" bench/llm-edits/qwen.py $OUT/items.jsonl $OUT/qwen.jsonl 2>$OUT/qwen.log
 $BIN score $OUT/items.jsonl $OUT/qwen.jsonl "qwen3-0.6b-4bit repair-v2 json"
