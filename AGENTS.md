@@ -1,6 +1,6 @@
 # LocalFlow agent instructions
 
-Read [README.md](README.md) for setup, dictation behavior, and the full test matrix. Record machine-specific verification evidence in the local, ignored `docs/verification.md`.
+Read [README.md](README.md) for the overview and measured results, [docs/usage.md](docs/usage.md) for setup, dictation behavior, and the full test matrix, and [bench/README.md](bench/README.md) for the benchmark. Record machine-specific verification evidence in the local, ignored `docs/verification.md`.
 
 ## Project map
 
@@ -15,7 +15,7 @@ LocalFlow is a native macOS dictation utility written in Swift and AppKit. It ta
 | Destination checks and paste delivery | [TextInsertion.swift](Sources/TextInsertion.swift) |
 | Personal vocabulary, corrections, name boosting guard | [Vocabulary.swift](Sources/Vocabulary.swift), [Corrections.swift](Sources/Corrections.swift) |
 | Opt-in evaluation archive and learning from fixes | [DictationArchive.swift](Sources/DictationArchive.swift), [EditLearning.swift](Sources/EditLearning.swift) |
-| Replay benchmark | [bench/](bench) — see the README's Benchmark section |
+| Replay benchmark | [bench/](bench) — see [bench/README.md](bench/README.md) |
 
 ## Behavior to preserve
 
@@ -43,9 +43,9 @@ Run from the project root. Select checks based on the behavior changed.
 | Native window rendering with stubs | `bash test-ui.sh` |
 | Indicator over a full-screen app (opt-in; briefly switches a Space) | `bash test-indicator-fullscreen.sh` |
 | Recognizer + cleanup on audio files, no microphone | `dist/LocalFlow.app/Contents/MacOS/LocalFlow --replay file.wav [--print-text]` |
-| Four-configuration benchmark | see README → Benchmark |
+| Four-configuration benchmark | see bench/README.md |
 | Compile and sign the local bundle | `bash build.sh` |
 
-- See the README for native window, microphone, and speech model checks. State which live behaviors you actually exercised, especially the physical Right Option shortcut and insertion into another app.
+- See docs/usage.md for native window, microphone, and speech model checks. State which live behaviors you actually exercised, especially the physical Right Option shortcut and insertion into another app.
 - `build.sh` writes `dist/LocalFlow.app`. The installed app is `/Applications/LocalFlow.app`. Treat installation and relaunch as separate actions. Check permissions in the installed app if its signature changes.
-- Keep build outputs, backups, machine-specific logs, and personal dictation data out of Git. Preserve existing work and take a scoped backup before risky installed-app replacements.
+- Keep build outputs, backups, machine-specific logs, and personal dictation data out of Git. The one exception is `bench/results/<date>/`, written by `bench/publish-results.py`: numbers only, with no transcript text, clip IDs, or paths. `bench/results/<date>-real-voice/` also holds transcripts, because its sentences are scripted and public. Preserve existing work and take a scoped backup before risky installed-app replacements.

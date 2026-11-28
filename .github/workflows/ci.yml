@@ -1,0 +1,39 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        run: sw_vers && xcrun swift --version
+      - name: Build the app
+        run: bash build.sh
+      - name: Core session and audio conversion
+        run: bash test.sh
+      - name: Shortcut gestures
+        run: bash test-shortcut.sh
+      - name: Vocabulary
+        run: bash test-vocabulary.sh
+      - name: Insertion logic
+        run: bash test-insertion.sh
+      - name: Speech preparation
+        run: bash test-preparation.sh
+      - name: Cleanup and corrections
+        run: bash test-cleanup.sh
+      - name: Archive and edit learning
+        run: bash test-archive.sh
+      - name: Finishing stage
+        run: bash test-finishing.sh
+      - name: Window rendering
+        run: bash test-ui.sh
+      - name: Recording indicator
+        run: bash test-indicator.sh
+      - name: Real-voice scoring self-check
+        run: python3 bench/real-voice/run.py selfcheck

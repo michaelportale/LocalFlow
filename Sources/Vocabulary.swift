@@ -53,8 +53,16 @@ struct PersonalVocabulary {
             throw Failure.unsafePath
         }
     }
+    /// The notes folder that Import from notes scans, as a folder name in your home directory.
+    /// Set it once with `defaults write local.michael.LocalFlow notesFolder "<folder>"`.
+    static let notesFolderDefaultsKey = "notesFolder"
+    static var notesURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(UserDefaults.standard.string(forKey: notesFolderDefaultsKey) ?? "Notes")
+    }
+
     static func importCandidates(
-        vaultURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("REDACTED"),
+        vaultURL: URL = notesURL,
         projectsURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Projects")
     ) throws -> [String] {
         for root in [vaultURL, projectsURL] {

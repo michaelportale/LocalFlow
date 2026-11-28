@@ -1,0 +1,449 @@
+{
+  "date": "2026-11-19",
+  "machine": {
+    "model": "MacBookPro18,3",
+    "chip": "Apple M1 Pro",
+    "memory_gb": 16,
+    "macos": "26.5.1 (25F80)",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "python": "3.13.4"
+  },
+  "conditions": "Replays ran one at a time at real-time pace. The machine was in light interactive use (editing, git, a few short test runs), not idle, so the slowest latencies may be pessimistic. Recognition used an 83-term vocabulary. The language-model evaluation ran after the replays; a 35-second run of the Swift test scripts overlapped its first configuration.",
+  "held_out_real_dictation": {
+    "recognition": {
+      "apple": {
+        "clips": 31,
+        "audio_minutes": 30.5,
+        "errors": 0,
+        "over_8s_app_deadline": 0,
+        "release_to_text_ms": {
+          "all": {
+            "n": 31,
+            "p50": 221,
+            "p95": 829,
+            "max": 1661
+          },
+          "audio_15s_or_less": {
+            "n": 16,
+            "p50": 84,
+            "p95": 292,
+            "max": 1661
+          },
+          "audio_over_15s": {
+            "n": 15,
+            "p50": 478,
+            "p95": 829,
+            "max": 1207
+          }
+        },
+        "cleanup_ms": {
+          "p50": 0.68,
+          "p95": 13.41,
+          "max": 15.85
+        },
+        "cleanup_changed_clips": 18,
+        "harness": {
+          "cold_load_ms": 956.0,
+          "macos": "Version 26.5.1 (Build 25F80)",
+          "pace": 1,
+          "peak_rss_mb_after_run": 65.4,
+          "vocabulary_terms": 83,
+          "warm_prepare_ms": 539.5
+        }
+      },
+      "parakeet": {
+        "clips": 31,
+        "audio_minutes": 30.5,
+        "errors": 0,
+        "over_8s_app_deadline": 0,
+        "release_to_text_ms": {
+          "all": {
+            "n": 31,
+            "p50": 188,
+            "p95": 1039,
+            "max": 2802
+          },
+          "audio_15s_or_less": {
+            "n": 16,
+            "p50": 102,
+            "p95": 180,
+            "max": 191
+          },
+          "audio_over_15s": {
+            "n": 15,
+            "p50": 498,
+            "p95": 2152,
+            "max": 2802
+          }
+        },
+        "cleanup_ms": {
+          "p50": 0.56,
+          "p95": 5.7,
+          "max": 12.41
+        },
+        "cleanup_changed_clips": 15,
+        "harness": {
+          "cold_load_ms": 343.2,
+          "macos": "Version 26.5.1 (Build 25F80)",
+          "model_disk_mb": 443.0,
+          "models_load_ms": 286.2,
+          "pace": 1,
+          "peak_rss_mb_after_run": 159,
+          "versions": {
+            "FluidAudio": "0.18.2",
+            "model": "FluidInference/parakeet-tdt-0.6b-v2-coreml (AsrModelVersion.v2)"
+          },
+          "warm_prepare_ms": 198.6
+        }
+      },
+      "parakeet-boost": {
+        "clips": 31,
+        "audio_minutes": 30.5,
+        "errors": 0,
+        "over_8s_app_deadline": 0,
+        "release_to_text_ms": {
+          "all": {
+            "n": 31,
+            "p50": 362,
+            "p95": 4352,
+            "max": 5981
+          },
+          "audio_15s_or_less": {
+            "n": 16,
+            "p50": 172,
+            "p95": 352,
+            "max": 362
+          },
+          "audio_over_15s": {
+            "n": 15,
+            "p50": 1530,
+            "p95": 4946,
+            "max": 5981
+          }
+        },
+        "cleanup_ms": {
+          "p50": 0.59,
+          "p95": 5.9,
+          "max": 12.48
+        },
+        "cleanup_changed_clips": 15,
+        "harness": {
+          "cold_load_ms": 717.9,
+          "ctc_model_disk_mb": 98.1,
+          "macos": "Version 26.5.1 (Build 25F80)",
+          "model_disk_mb": 443.0,
+          "models_load_ms": 407.6,
+          "pace": 1,
+          "peak_rss_mb_after_run": 198.7,
+          "versions": {
+            "FluidAudio": "0.18.2",
+            "model": "FluidInference/parakeet-tdt-0.6b-v2-coreml (AsrModelVersion.v2)"
+          },
+          "vocab_terms": 83,
+          "warm_prepare_ms": 200.0
+        }
+      }
+    },
+    "name_boosting": {
+      "paired_clips": 31,
+      "added_latency_ms": {
+        "audio_15s_or_less": {
+          "n": 16,
+          "median": 64,
+          "p95": 171
+        },
+        "audio_over_15s": {
+          "n": 15,
+          "median": 914,
+          "p95": 3179
+        }
+      },
+      "clips_with_changed_text": 4,
+      "words_changed": 5,
+      "words_total": 3156,
+      "note": "Counts where boosting changed the transcript. Whether each change is a fix was not checked."
+    },
+    "accuracy": "not measured: these clips have no reference transcripts and no blind review was done"
+  },
+  "synthetic": {
+    "recognition": {
+      "apple": {
+        "clips": 49,
+        "audio_minutes": 4.3,
+        "errors": 0,
+        "over_8s_app_deadline": 0,
+        "release_to_text_ms": {
+          "all": {
+            "n": 49,
+            "p50": 115,
+            "p95": 757,
+            "max": 2329
+          },
+          "audio_15s_or_less": {
+            "n": 47,
+            "p50": 105,
+            "p95": 342,
+            "max": 2329
+          },
+          "audio_over_15s": {
+            "n": 2,
+            "p50": 757,
+            "p95": 1069,
+            "max": 1069
+          }
+        },
+        "cleanup_ms": {
+          "p50": 0.2,
+          "p95": 0.6,
+          "max": 1.34
+        },
+        "cleanup_changed_clips": 44,
+        "harness": {
+          "cold_load_ms": 794.4,
+          "macos": "Version 26.5.1 (Build 25F80)",
+          "pace": 1,
+          "peak_rss_mb_after_run": 23.7,
+          "vocabulary_terms": 83,
+          "warm_prepare_ms": 531.5
+        }
+      },
+      "parakeet": {
+        "clips": 49,
+        "audio_minutes": 4.3,
+        "errors": 0,
+        "over_8s_app_deadline": 0,
+        "release_to_text_ms": {
+          "all": {
+            "n": 49,
+            "p50": 107,
+            "p95": 215,
+            "max": 262
+          },
+          "audio_15s_or_less": {
+            "n": 47,
+            "p50": 107,
+            "p95": 198,
+            "max": 215
+          },
+          "audio_over_15s": {
+            "n": 2,
+            "p50": 246,
+            "p95": 262,
+            "max": 262
+          }
+        },
+        "cleanup_ms": {
+          "p50": 0.2,
+          "p95": 0.55,
+          "max": 1.62
+        },
+        "cleanup_changed_clips": 29,
+        "harness": {
+          "cold_load_ms": 284.4,
+          "macos": "Version 26.5.1 (Build 25F80)",
+          "model_disk_mb": 443.0,
+          "models_load_ms": 247.0,
+          "pace": 1,
+          "peak_rss_mb_after_run": 94.2,
+          "versions": {
+            "FluidAudio": "0.18.2",
+            "model": "FluidInference/parakeet-tdt-0.6b-v2-coreml (AsrModelVersion.v2)"
+          },
+          "warm_prepare_ms": 194.7
+        }
+      },
+      "parakeet-boost": {
+        "clips": 49,
+        "audio_minutes": 4.3,
+        "errors": 0,
+        "over_8s_app_deadline": 0,
+        "release_to_text_ms": {
+          "all": {
+            "n": 49,
+            "p50": 182,
+            "p95": 593,
+            "max": 3016
+          },
+          "audio_15s_or_less": {
+            "n": 47,
+            "p50": 181,
+            "p95": 318,
+            "max": 3016
+          },
+          "audio_over_15s": {
+            "n": 2,
+            "p50": 578,
+            "p95": 593,
+            "max": 593
+          }
+        },
+        "cleanup_ms": {
+          "p50": 0.2,
+          "p95": 0.58,
+          "max": 1.59
+        },
+        "cleanup_changed_clips": 28,
+        "harness": {
+          "cold_load_ms": 366.5,
+          "ctc_model_disk_mb": 98.1,
+          "macos": "Version 26.5.1 (Build 25F80)",
+          "model_disk_mb": 443.0,
+          "models_load_ms": 343.9,
+          "pace": 1,
+          "peak_rss_mb_after_run": 127,
+          "versions": {
+            "FluidAudio": "0.18.2",
+            "model": "FluidInference/parakeet-tdt-0.6b-v2-coreml (AsrModelVersion.v2)"
+          },
+          "vocab_terms": 83,
+          "warm_prepare_ms": 194.7
+        }
+      }
+    },
+    "name_boosting": {
+      "paired_clips": 49,
+      "added_latency_ms": {
+        "audio_15s_or_less": {
+          "n": 47,
+          "median": 72,
+          "p95": 209
+        },
+        "audio_over_15s": {
+          "n": 2,
+          "median": 316,
+          "p95": 348
+        }
+      },
+      "clips_with_changed_text": 3,
+      "words_changed": 4,
+      "words_total": 701,
+      "note": "Counts where boosting changed the transcript. Whether each change is a fix was not checked."
+    },
+    "accuracy": {
+      "apple": {
+        "raw": {
+          "clips": 49,
+          "paste_ready": 7,
+          "wer_vs_expected_text": 0.2828,
+          "literals_kept": "39/59",
+          "wer_vs_spoken_script": 0.2406
+        },
+        "with_cleanup": {
+          "clips": 49,
+          "paste_ready": 8,
+          "wer_vs_expected_text": 0.2609,
+          "literals_kept": "40/59"
+        }
+      },
+      "parakeet": {
+        "raw": {
+          "clips": 49,
+          "paste_ready": 15,
+          "wer_vs_expected_text": 0.1578,
+          "literals_kept": "35/59",
+          "wer_vs_spoken_script": 0.0876
+        },
+        "with_cleanup": {
+          "clips": 49,
+          "paste_ready": 31,
+          "wer_vs_expected_text": 0.0703,
+          "literals_kept": "44/59"
+        }
+      },
+      "parakeet-boost": {
+        "raw": {
+          "clips": 49,
+          "paste_ready": 15,
+          "wer_vs_expected_text": 0.1516,
+          "literals_kept": "38/59",
+          "wer_vs_spoken_script": 0.0821
+        },
+        "with_cleanup": {
+          "clips": 49,
+          "paste_ready": 31,
+          "wer_vs_expected_text": 0.0656,
+          "literals_kept": "46/59"
+        }
+      }
+    }
+  },
+  "llm_repair": {
+    "tables": [
+      "items: [(key: \"real-resolved\", value: 30), (key: \"real-unresolved\", value: 22), (key: \"realp-resolved\", value: 1), (key: \"realp-unresolved\", value: 12), (key: \"syn-raw\", value: 8), (key: \"syn-resolved\", value: 21), (key: \"syn-unresolved\", value: 14)]",
+      "dev dictations 423, with ≥1 unresolved sentence 19 (4.5%), unresolved sentences 22 (0.052 per dictation, 0.31 per 1k words)",
+      "== apple repair-v1 fresh greedy/64 max3",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     23     2(0)      5       69      6  7291  9542  9580",
+      "real-unresolved    22        0     21     1(1)      0       56      0  6349  9508 10308",
+      "realp-resolved      1        0      1     0(0)      0        3      0  7366  7366  7366",
+      "realp-unresolved   12        0      6     0(0)      6       24      4  7328 10621 10621",
+      "syn-raw             8        0      0     0(0)      8       20      0  6247 15514 15514",
+      "syn-resolved       21        0     21     0(0)      0       51      0  6386  9317 19241",
+      "syn-unresolved     14        0      6     1(1)      7       37      0  6297  9282  9282",
+      "ALL               108        0     78     4(2)     26      260     10  6339  9580 19241",
+      "== apple repair-v3 fresh greedy/64 max3",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     24     2(1)      4       70      3  7537  9936  9961",
+      "real-unresolved    22        0      3    19(18)      0       20      1  7238 31446 32817",
+      "realp-resolved      1        0      1     0(0)      0        2      0  7285  7285  7285",
+      "realp-unresolved   12        0      6     1(1)      5       14      3  7669  9814  9814",
+      "syn-raw             8        2      0     1(0)      5        9      0  9368 12304 12304",
+      "syn-resolved       21        0     21     0(0)      0       45      0  9511 15194 16302",
+      "syn-unresolved     14        3      1     7(2)      3       16      0  9341  9532  9532",
+      "ALL               108        5     56    30(22)     17      176      7  9105 15194 32817",
+      "== apple repair-v2 fresh greedy/64 max3",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     22     5(1)      3       64      5  4765 13557 13724",
+      "real-unresolved    22        0     14     8(7)      0       40      0  4218  4474  4482",
+      "realp-resolved      1        0      1     0(0)      0        2      0 16418 16418 16418",
+      "realp-unresolved   12        1      6     1(1)      4       27      2  4679  9640  9640",
+      "syn-raw             8        0      0     0(0)      8       17      0  7182 42246 42246",
+      "syn-resolved       21        0     21     0(0)      0       43      0  4287  7512 15786",
+      "syn-unresolved     14        0      6     1(0)      7       30      0  4167  6504  6504",
+      "ALL               108        1     70    15(9)     22      223      7  4383 12296 42246",
+      "== apple repair-v2 fresh greedy/64 max1",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     25     0(0)      5        0     30  3361  6478 12305",
+      "real-unresolved    22        0     22     0(0)      0        0     22  3348  6394 15500",
+      "realp-resolved      1        0      1     0(0)      0        0      1  3340  3340  3340",
+      "realp-unresolved   12        0      6     0(0)      6        0     12  6359 12376 12376",
+      "syn-raw             8        0      0     0(0)      8        0      8  3380 12359 12359",
+      "syn-resolved       21        0     21     0(0)      0        0     21  6355  9318 15301",
+      "syn-unresolved     14        0      7     0(0)      7        0     14  6357  9382  9382",
+      "ALL               108        0     82     0(0)     26        0    108  3372  9382 15500",
+      "== apple repair-v3 fresh greedy/64 max1",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     25     0(0)      5        0     30  1043  1624  1625",
+      "real-unresolved    22        0     22     0(0)      0        0     22   978  1368  1439",
+      "realp-resolved      1        0      1     0(0)      0        0      1  1926  1926  1926",
+      "realp-unresolved   12        0      6     0(0)      6        0     12  1069  1490  1490",
+      "syn-raw             8        0      0     0(0)      8        0      8  1263  6324  6324",
+      "syn-resolved       21        0     21     0(0)      0        0     21  1070  3651  9328",
+      "syn-unresolved     14        0      7     0(0)      7        0     14  1011  1276  1276",
+      "ALL               108        0     82     0(0)     26        0    108  1029  1625  9328",
+      "== apple repair-v2 reused greedy/64 max1",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     25     0(0)      5        0     30  2146  2902  5381",
+      "real-unresolved    22        0     22     0(0)      0        0     22  2106  2797  2971",
+      "realp-resolved      1        0      1     0(0)      0        0      1  1899  1899  1899",
+      "realp-unresolved   12        0      6     0(0)      6        0     12  2074  5383  5383",
+      "syn-raw             8        0      0     0(0)      8        0      8  2651  3340  3340",
+      "syn-resolved       21        0     21     0(0)      0        0     21  2153  3583  3963",
+      "syn-unresolved     14        0      7     0(0)      7        0     14  2065  2558  2558",
+      "ALL               108        0     82     0(0)     26        0    108  2126  3107  5383",
+      "== qwen3-0.6b-4bit repair-v2 json",
+      "set                 n  repairOK noneOK wrong(benign) missed rejected errors   p50   p95   max (ms)",
+      "real-resolved      30        0     25     0(0)      5       28      3   286   569   586",
+      "real-unresolved    22        0     21     1(0)      0       21      0   263   298   307",
+      "realp-resolved      1        0      1     0(0)      0        0      1   290   290   290",
+      "realp-unresolved   12        0      6     0(0)      6       12      0   294   477   477",
+      "syn-raw             8        0      0     0(0)      8        8      0   267   313   313",
+      "syn-resolved       21        0     21     0(0)      0       21      0   256   281   310",
+      "syn-unresolved     14        1      7     0(0)      6       13      0   260   316   316",
+      "ALL               108        1     81     1(0)     25      103      4   269   474   586"
+    ],
+    "detail_lines_withheld": 775,
+    "cold_start_calls": 3,
+    "cold_start_errors": 3
+  }
+}

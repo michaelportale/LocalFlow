@@ -1,0 +1,25 @@
+everyday	Hi Sarah, thanks for sending the draft over, I'll read it tonight and get back to you tomorrow.
+everyday	Can we move our call to Thursday afternoon, something came up on my end.
+everyday	Just checking in on the invoice I sent last week, let me know if you need anything else from me.
+everyday	I'm running a few minutes late, please start without me.
+everyday	Please add Marcus and Elena to the thread so they have the full context.
+everyday	I don't think we should ship this until the rollback has been tested.
+everyday	The migration from MySQL to Postgres is done, but two queries are still slow.
+everyday	Let's keep Kubernetes out of this for now, a single container is enough.
+vocab	I pulled my roster from Sleeper and the projections look way too high.
+everyday	Remind me to call the dentist on Monday morning and ask about the bill.
+everyday	Groceries for tonight are chicken, rice, spinach, lemons, and olive oil.
+vocab	Should I trade Bucky Irving for Brian Robinson before the deadline?
+everyday	Could you review my pull request when you get a chance, it's mostly tests.
+vocab	Tetairoa McMillan looked great, but Jaylen Waddle barely got a target.
+vocab	My WHOOP recovery score was low again, so I'm skipping the gym today.
+everyday	I finished the book you recommended, and the ending completely surprised me.
+vocab	Ask Codex to fix the failing test before we merge the branch.
+everyday	Redis was returning stale data because the cache key ignored the region.
+vocab	I'm benching Quinshon Judkins and starting TreVeyon Henderson this week.
+everyday	I went for a long run this morning, and my left knee is a little sore.
+everyday	Please don't forward this email, it isn't public yet.
+vocab	Kimani Vidal is worth a waiver claim if Tank Dell sits out again.
+everyday	Ask Priya whether the Grafana dashboard includes the staging servers.
+vocab	Open Claude Code and ask it to explain the parser.
+everyday	That's a good idea, but let's write down the trade-offs before we decide.

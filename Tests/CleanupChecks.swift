@@ -124,7 +124,7 @@ enum CleanupChecks {
                        ("Bedit", "BetIt")] {
             check(boost(o, r), "boost accepts a close name match: \(o) → \(r)")
         }
-        for (o, r) in [("example,", "Sam"), ("have", "Irving"), ("edit", "BetIt"), ("And", "Sam"), ("got", "Jordyn"), ("drone", "Jonah"), ("super", "Sleeper"),
+        for (o, r) in [("example,", "Samwise"), ("have", "Irving"), ("edit", "BetIt"), ("And", "Samwise"), ("got", "Gandalf"), ("drone", "Dracula"), ("super", "Sleeper"),
                        ("apartment.", "Parakeet."), ("Parker", "Parakeet"), ("Jalen", "Jaylen"), ("who's", "WHOOP's"), ("tape.", "Tate."), ("open gym", "openGym"),
                        ("one deal", "Tank Dell"), ("Thomas on", "Robinson"), ("dynasty. You", "Dynasty GM"), ("Ramondre. You know,", "Rhamondre Stevenson"),
                        ("like cage", "Nick Cage"), ("code", "Codex"), ("bashbuild.sh", "build.sh"), ("League?", "GM?"),
@@ -132,7 +132,7 @@ enum CleanupChecks {
             check(!boost(o, r), "boost rejects an ordinary-word or misaligned replacement: \(o) → \(r)")
         }
         check(BoostGuard.apply([("Roma Dunze.", "Rome Odunze"), ("Kamani", "Kimani")], to: "Roma Dunze. And Kamani too.") == "Rome Odunze. And Kimani too.", "accepted boosts keep punctuation")
-        check(BoostGuard.apply([("on", "Ron")], to: "Done on time.") == "Done Ron time.", "boosts replace whole words only")
+        check(BoostGuard.apply([("on", "Yoda")], to: "Done on time.") == "Done Yoda time.", "boosts replace whole words only")
 
         let edits = vocab.clean("Um, run test dash insertion dot sh.").edits
         check(edits.map(\.kind) == [.term, .filler], "edits are recorded for review: \(edits)")
