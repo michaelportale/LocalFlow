@@ -9,7 +9,7 @@ Outputs per clip are shuffled and identical texts are merged, so the reviewer ca
 produced them. 'wispr' is Wispr Flow's pasted text from the same dictation. Answers are written to
 local-data/bench/review/<set>-answers.jsonl and read by bench/score.py. Everything stays local.
 """
-import argparse, json, random, subprocess, sys
+import argparse, json, random, subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
