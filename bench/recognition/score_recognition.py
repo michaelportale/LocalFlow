@@ -12,7 +12,6 @@ usage: score_recognition.py RUN.jsonl [RUN.jsonl ...] [--manifest M] [--cases C]
 import argparse
 import collections
 import json
-import re
 import statistics
 import sys
 
