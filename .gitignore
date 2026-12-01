@@ -22,3 +22,7 @@ docs/*
 !docs/ARCHITECTURE.md
 !docs/CHANGELOG.md
 !docs/usage.md
+
+# Editor and agent tool state
+.cursor/
+.serena/
