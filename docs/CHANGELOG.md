@@ -1,0 +1,29 @@
+# Changelog
+
+Newest first. Dates are commit dates on `main`, except the design-history entry.
+
+## 2026-11-28 — Public release preparation
+- Added measured results, a README, CI, an MIT license and a scripted real-voice benchmark.
+- Published benchmark results contain numbers only; audio, transcripts and clip IDs stay in git-ignored `local-data/`.
+
+## 2026-11-19 — Benchmark results and LLM-repair decision
+- Recorded the first published benchmark run (Apple Dictation, Parakeet, Parakeet with name boosting) on 31 held-out real dictations and 49 synthetic clips.
+- Evaluated on-device language-model repair of ambiguous spoken corrections (Apple's model, Qwen3 0.6B): too many wrong edits and too slow, so rules-only cleanup stays.
+- The repair-model benchmark reads paths from `$HOME` instead of a fixed location.
+
+## 2026-11-11 — Daily-driver feature branch (PR #1)
+- Added the Parakeet v2 recognizer, vocabulary name repair, guarded name boosting, and replay benchmark harnesses with a held-out set that is gated behind an explicit flag.
+- Added an opt-in dictation archive and learning from the user's fixes (suggestions, applied only after review). Reviews tightened consent, path handling, multiword numbers and negation restarts; dotted numbers are no longer rewritten as times.
+- Shortcut moved from Fn/Globe to Right Option (Globe is left to macOS); hands-free is Right Option + Command; the indicator shows on the display of the dictation target.
+- Builds are signed with a stable identity so Accessibility permission survives rebuilds; session events are logged; back-to-back dictations are separated by one space; final punctuation is restored after other edits; Apple-only builds are supported.
+
+## 2026-11-10 — Cleanup and replay benchmark
+- Added deterministic transcript cleanup (fillers, stutters, spoken corrections, lists, file names), explicit user corrections, and the first replay benchmark.
+- Initial LocalFlow baseline committed.
+
+## 2026-11-06 — Design history (pre-commit work, folded from removed working docs)
+- Initial build: a local menu-bar dictation app with a global shortcut, safe focused-app insertion and clipboard recovery. Stale-callback and partial-transcript protections were the main review focus.
+- Seamless dictation: dictate into the field in use without opening the window. The destination is captured before the microphone opens and revalidated before pasting; direct Accessibility text writes were rejected because they can falsely report success; Return and Send are never simulated.
+- Added a personal vocabulary (editable, owner-only file, bounded notes import) passed to the Apple recognizer as contextual strings; no fuzzy transcript substitution.
+- Moved model preparation ahead of the recording gesture with one pre-warmed analyzer used once.
+- UI: a quieter compact window (Dictation, Vocabulary, Setup tabs), a non-activating notch indicator that reports real microphone state, then a dark native-glass look with a tactile key cue and a restrained lime accent. Static mockups were design references only.

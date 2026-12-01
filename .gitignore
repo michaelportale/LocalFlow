@@ -7,8 +7,6 @@ xcuserdata/
 *.xcuserstate
 
 # Machine-local records, dictation data, and credentials
-/docs/verification.md
-/docs/vocabulary-research.md
 /local-data/
 /recordings/
 /transcripts/
@@ -18,3 +16,9 @@ xcuserdata/
 
 # Python bytecode
 __pycache__/
+
+# docs allowlist: only these are tracked under docs/
+docs/*
+!docs/ARCHITECTURE.md
+!docs/CHANGELOG.md
+!docs/usage.md
