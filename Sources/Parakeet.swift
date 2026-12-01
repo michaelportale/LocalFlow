@@ -29,7 +29,7 @@ enum RecognizerChoice: String, CaseIterable {
         guard ParakeetEngine.isAvailable else { return .apple }
         return RecognizerChoice(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? (ParakeetEngine.isInstalled ? .parakeet : .apple)
     }
-    var title: String { self == .apple ? "Apple Dictation (built in)" : "Parakeet v2 (on-device, needs download)" }
+    var title: String { self == .apple ? "Apple Dictation (built in)" : "Parakeet v2 (on-device)" }
 }
 
 #if canImport(FluidAudio)
