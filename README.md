@@ -1,8 +1,14 @@
 # LocalFlow
 
-[![CI](https://github.com/michaelportale/localflow/actions/workflows/ci.yml/badge.svg)](https://github.com/michaelportale/localflow/actions/workflows/ci.yml)
+[![CI](https://github.com/michaelportale/LocalFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/michaelportale/LocalFlow/actions/workflows/ci.yml)
 
 Hold a key, talk, and the text lands in the field you are typing in. A macOS dictation app where the audio and the transcript never leave the Mac.
+
+Why it matters: cloud dictation sends your voice and text to a server. LocalFlow does the recognition and cleanup on-device and publishes measured latency and accuracy, including what it does not yet do well.
+
+## Demo
+
+<!-- demo GIF: record 20-30s of dictating into a text field -->
 
 | | Result | n |
 | --- | --- | --- |
@@ -131,4 +137,4 @@ Local only, not in CI:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Third-party components and their licenses are listed in [NOTICE.md](NOTICE.md).
