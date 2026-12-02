@@ -94,8 +94,6 @@ The app supports `--diagnostics`, `--smoke-test`, and `--reopen-test`. Shell dia
 
 Build outputs and backups stay in `.build` and `dist`. Machine-specific verification and vocabulary research logs, when present, stay local under `docs/`.
 
-[Implementation scope](seamless-dictation.md)
-
 [Apple DictationTranscriber](https://developer.apple.com/documentation/speech/dictationtranscriber) · [Apple contextual vocabulary](https://developer.apple.com/documentation/speech/analysiscontext/contextualstrings)
 
-[Glass UI design reference](../design/ui-direction-v3-glass.png) · [UI design notes](ui-design.md) · [Logo](../Resources/LocalFlow.png)
+[Logo](../Resources/LocalFlow.png)
