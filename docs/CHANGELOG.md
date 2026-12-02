@@ -2,6 +2,12 @@
 
 Newest first. Dates are commit dates on `main`, except the design-history entry.
 
+## 2026-12-01 — Prepare for public release
+- Fixed the README CI badge URL to match the repository name.
+- Added NOTICE.md (FluidAudio, Parakeet model, Wispr Flow trademark note) and linked it from the README license section.
+- Added a README demo placeholder and a one-paragraph statement of why the project matters.
+- Removed the `design/` mockups (some showed a stale Fn shortcut) and the docs links to them and to two pages that do not exist.
+
 ## 2026-11-28 — Public release preparation
 - Added measured results, a README, CI, an MIT license and a scripted real-voice benchmark.
 - Published benchmark results contain numbers only; audio, transcripts and clip IDs stay in git-ignored `local-data/`.
