@@ -60,4 +60,4 @@ Keeping dictations, re-reading a field after paste (learning from fixes), and mo
 ## Agent tooling
 - `CLAUDE.md` imports `AGENTS.md`, so Claude Code and other agents read the same rules.
 - `.claude/settings.json` (shared) allows the build, test and normal git commands and denies force-pushes, force-adds, and reads of env files and local dictation data. Personal overrides go in the git-ignored `.claude/settings.local.json`.
-- `Stop` runs `.claude/hooks/stop-checks.sh`: the CI test scripts that compile a Swift file the branch changed, plus `bash -n` and shellcheck on changed scripts. A failure goes back to Claude. The full app build is left to `build.sh` and CI.
+- `Stop` runs `.claude/hooks/stop-checks.sh`: the CI test scripts that compile a Swift file the branch changed, plus `bash -n` and shellcheck on changed scripts. A failure goes back to Claude once. If it still fails on the next stop, or a check was skipped, the user sees a warning. The full app build is left to `build.sh` and CI.
