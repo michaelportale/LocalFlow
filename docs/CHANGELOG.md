@@ -2,6 +2,11 @@
 
 Newest first. Dates are commit dates on `main`, except the design-history entry.
 
+## 2026-12-21 - Shared Claude settings and Stop hook
+- Why: without a `CLAUDE.md`, Claude Code never loaded `AGENTS.md`, and nothing stopped a turn from ending with failing tests.
+- Added `CLAUDE.md`, `.claude/settings.json` and a Stop hook that runs only the tests a changed Swift file affects.
+- `.gitignore` covers scrap, personal agent files and local databases itself instead of relying on a global ignore file.
+
 ## 2026-12-01 — Prepare for public release
 - Fixed the README CI badge URL to match the repository name.
 - Added NOTICE.md (FluidAudio, Parakeet model, Wispr Flow trademark note) and linked it from the README license section.
