@@ -10,7 +10,7 @@ dir=local-data/recordings
 mkdir -p "$dir"
 chmod 700 local-data "$dir"
 [[ -n "${2:-}" ]] && printf '%s\n' "$2" > "$dir/$id.txt" && printf 'Say:\n\n  %s\n\n' "$2"
-printf 'Recording %s — press Return to stop.\n' "$id"
+printf 'Recording %s. Press Return to stop.\n' "$id"
 ffmpeg -loglevel error -f avfoundation -i ":${LOCALFLOW_MIC:-0}" -ac 1 -ar 16000 -c:a pcm_s16le -y "$dir/$id.wav" &
 pid=$!
 read -r

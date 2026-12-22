@@ -108,7 +108,7 @@ final class Dictation {
                     try await request.downloadAndInstall()
                 }
                 modelIsReady = await AssetInventory.status(forModules: [transcriber]) == .installed
-                modelStatusMessage = modelIsReady ? "Ready" : "Installation incomplete — try again"
+                modelStatusMessage = modelIsReady ? "Ready" : "Installation incomplete. Try again"
                 if modelIsReady && !isSuspended { preparation.warm() }
                 show(modelIsReady ? "Local model ready. Hold Right Option in a text field to dictate." : "Model installation did not finish. Try Download model again.")
             } catch {

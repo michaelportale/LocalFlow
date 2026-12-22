@@ -649,7 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let usage = archive.usage()
         archiveStatus.stringValue = usage.count == 0 ? "No dictations kept." :
             "\(usage.count) kept · \(ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file)) · \(usage.unreviewedHoldout) held out for the next review" +
-            (usage.unreviewedHoldout >= 25 ? " — a review round is due" : "")
+            (usage.unreviewedHoldout >= 25 ? ": a review round is due" : "")
     }
 
     @objc private func toggleArchive() {

@@ -170,7 +170,7 @@ def main() -> None:
               "Meaning flags are automatic warnings (lost negation, number, or code literal versus the raw transcript); review them manually.", ""]
     for name, items in failures.items():
         if items:
-            lines += [f"## Remaining synthetic failures — {name} ({len(items)})", ""] + [f"- {x}" for x in items] + [""]
+            lines += [f"## Remaining synthetic failures: {name} ({len(items)})", ""] + [f"- {x}" for x in items] + [""]
     report = "\n".join(lines)
     out = DATA / "scorecard.md"
     out.write_text(report)

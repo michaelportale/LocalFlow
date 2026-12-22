@@ -44,7 +44,7 @@ def status(args) -> None:
     print(f"kept: {len(entries)} ({len(dev)} dev, {len(hold)} held out), {size / 1e6:.1f} MB, {edited} with your edits")
     r = current_round()
     if r:
-        print(f"open round: {r.name} — close it when done")
+        print(f"open round: {r.name}. Close it when done")
     elif len(hold) >= args.due:
         print(f"a round is due: {len(hold)} held-out dictations waiting (threshold {args.due}). Run: python3 bench/round.py start")
     else:
