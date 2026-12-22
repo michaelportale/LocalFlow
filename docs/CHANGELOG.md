@@ -2,37 +2,42 @@
 
 Newest first. Dates are commit dates on `main`, except the design-history entry.
 
+## 2026-12-22 - Codex follows the Claude rules
+- Why: Codex had none of this repository's own deny rules or end-of-turn checks.
+- Codex now follows the same rules as Claude: `.codex/config.toml` runs `.claude/hooks/codex-guard.py`, which applies the deny list in `.claude/settings.json`, and the same Stop checks.
+- Replaced em dashes in prose, comments and headings.
+
 ## 2026-12-21 - Shared Claude settings and Stop hook
 - Why: without a `CLAUDE.md`, Claude Code never loaded `AGENTS.md`, and nothing stopped a turn from ending with failing tests.
 - Added `CLAUDE.md`, `.claude/settings.json` and a Stop hook that runs only the tests a changed Swift file affects.
 - `.gitignore` covers scrap, personal agent files and local databases itself instead of relying on a global ignore file.
 
-## 2026-12-01 — Prepare for public release
+## 2026-12-01 - Prepare for public release
 - Fixed the README CI badge URL to match the repository name.
 - Added NOTICE.md (FluidAudio, Parakeet model, Wispr Flow trademark note) and linked it from the README license section.
 - Added a README demo placeholder and a one-paragraph statement of why the project matters.
 - Removed the `design/` mockups (some showed a stale Fn shortcut) and the docs links to them and to two pages that do not exist.
 
-## 2026-11-28 — Public release preparation
+## 2026-11-28 - Public release preparation
 - Added measured results, a README, CI, an MIT license and a scripted real-voice benchmark.
 - Published benchmark results contain numbers only; audio, transcripts and clip IDs stay in git-ignored `local-data/`.
 
-## 2026-11-19 — Benchmark results and LLM-repair decision
+## 2026-11-19 - Benchmark results and LLM-repair decision
 - Recorded the first published benchmark run (Apple Dictation, Parakeet, Parakeet with name boosting) on 31 held-out real dictations and 49 synthetic clips.
 - Evaluated on-device language-model repair of ambiguous spoken corrections (Apple's model, Qwen3 0.6B): too many wrong edits and too slow, so rules-only cleanup stays.
 - The repair-model benchmark reads paths from `$HOME` instead of a fixed location.
 
-## 2026-11-11 — Daily-driver feature branch (PR #1)
+## 2026-11-11 - Daily-driver feature branch (PR #1)
 - Added the Parakeet v2 recognizer, vocabulary name repair, guarded name boosting, and replay benchmark harnesses with a held-out set that is gated behind an explicit flag.
 - Added an opt-in dictation archive and learning from the user's fixes (suggestions, applied only after review). Reviews tightened consent, path handling, multiword numbers and negation restarts; dotted numbers are no longer rewritten as times.
 - Shortcut moved from Fn/Globe to Right Option (Globe is left to macOS); hands-free is Right Option + Command; the indicator shows on the display of the dictation target.
 - Builds are signed with a stable identity so Accessibility permission survives rebuilds; session events are logged; back-to-back dictations are separated by one space; final punctuation is restored after other edits; Apple-only builds are supported.
 
-## 2026-11-10 — Cleanup and replay benchmark
+## 2026-11-10 - Cleanup and replay benchmark
 - Added deterministic transcript cleanup (fillers, stutters, spoken corrections, lists, file names), explicit user corrections, and the first replay benchmark.
 - Initial LocalFlow baseline committed.
 
-## 2026-11-06 — Design history (pre-commit work, folded from removed working docs)
+## 2026-11-06 - Design history (pre-commit work, folded from removed working docs)
 - Initial build: a local menu-bar dictation app with a global shortcut, safe focused-app insertion and clipboard recovery. Stale-callback and partial-transcript protections were the main review focus.
 - Seamless dictation: dictate into the field in use without opening the window. The destination is captured before the microphone opens and revalidated before pasting; direct Accessibility text writes were rejected because they can falsely report success; Return and Send are never simulated.
 - Added a personal vocabulary (editable, owner-only file, bounded notes import) passed to the Apple recognizer as contextual strings; no fuzzy transcript substitution.

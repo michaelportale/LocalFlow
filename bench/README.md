@@ -2,7 +2,7 @@
 
 Measured results are committed under [results/](results/). This page is how to reproduce them.
 
-The harness replays identical audio through four configurations — **baseline** (Apple Dictation, raw), **recognition** (Parakeet, raw), **cleanup** (Apple + cleanup), **combined** (Parakeet + cleanup) — and scores them. All audio, transcripts and results stay in git-ignored `local-data/` (mode 0700).
+The harness replays identical audio through four configurations (**baseline** (Apple Dictation, raw), **recognition** (Parakeet, raw), **cleanup** (Apple + cleanup), **combined** (Parakeet + cleanup)) and scores them. All audio, transcripts and results stay in git-ignored `local-data/` (mode 0700).
 
 ```sh
 python3 bench/import-wispr.py        # read-only copy of my earlier dictation history from another app (audio + its output); fixed dev/held-out split
@@ -18,7 +18,7 @@ python3 bench/score.py --sets synthetic,wispr-dev                     # scorecar
 python3 bench/recognition/score_recognition.py local-data/bench/runs/{apple,parakeet}.jsonl   # recognizer-only WER
 ```
 
-`--pace 1.0` feeds audio in real time; latency is measured from the last audio chunk (key release) to final text. Run nothing else heavy meanwhile — concurrent Core ML / language-model work inflated latencies several-fold in testing.
+`--pace 1.0` feeds audio in real time; latency is measured from the last audio chunk (key release) to final text. Run nothing else heavy meanwhile: concurrent Core ML / language-model work inflated latencies several-fold in testing.
 
 **Held-out evaluation** (not for tuning): replay with `$R --backend parakeet|apple|parakeet-boost --sets wispr-holdout --final-eval --pace 1.0 --out local-data/bench/holdout/<backend>.jsonl` (the harness refuses held-out sets without `--final-eval`), apply cleanup with `.build/cleanup-replay local-data/bench/holdout/<backend>.jsonl local-data/bench/holdout/<backend>.cleaned.jsonl`, then judge blind. `bench/review.py` shuffles every configuration's output together with the text the earlier app pasted, merges identical outputs, plays the audio, and asks ready / needs edit / meaning changed per option:
 
