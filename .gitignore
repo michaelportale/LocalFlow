@@ -24,3 +24,23 @@ docs/*
 !docs/usage.md
 !docs/plans/
 !docs/adr/
+
+# Env files, agent scrap, personal config and tool state (guard.sh blocks committing these)
+.env*
+*.db
+.work/
+.superpowers/
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.claude/launch.json
+.impeccable/*
+!.impeccable/config.json
+!.impeccable/design.json
+!.impeccable/surfaces/
+!.impeccable/live/
+.impeccable/live/*
+!.impeccable/live/config.json
+!.impeccable/critique/
+.impeccable/critique/*
+!.impeccable/critique/ignore.md

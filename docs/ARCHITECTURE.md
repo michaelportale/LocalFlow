@@ -56,3 +56,8 @@ Keeping dictations, re-reading a field after paste (learning from fixes), and mo
 - CI (`.github/workflows/ci.yml`) builds and runs the `test-*.sh` scripts that need no microphone, model or network. Local-only: `verify-speech.sh`, `test-indicator-fullscreen.sh`, `test-insertion.sh --native`.
 - `dist/LocalFlow.app/Contents/MacOS/LocalFlow --replay file.wav --print-text` runs recognizer plus cleanup without a microphone.
 - User manual: `docs/usage.md`. Benchmark: `bench/README.md`.
+
+## Agent tooling
+- `CLAUDE.md` imports `AGENTS.md`, so Claude Code and other agents read the same rules.
+- `.claude/settings.json` (shared) allows the build, test and normal git commands and denies force-pushes, force-adds, and reads of env files and local dictation data. Personal overrides go in the git-ignored `.claude/settings.local.json`.
+- `Stop` runs `.claude/hooks/stop-checks.sh`: the CI test scripts that compile a Swift file the branch changed, plus `bash -n` and shellcheck on changed scripts. A failure goes back to Claude. The full app build is left to `build.sh` and CI.
