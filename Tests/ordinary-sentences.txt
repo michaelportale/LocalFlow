@@ -1,0 +1,105 @@
+# Ordinary dictation that cleanup must return unchanged. One sentence or short passage per line. Synthetic text only.
+# Add a line whenever cleanup damages something that was said on purpose.
+
+# A correction cue followed by a new clause, not a replacement value.
+I'm not free Monday, sorry, Tuesday works.
+I'm not free Monday sorry Tuesday works.
+I'm free Monday, sorry, Tuesday at noon works better.
+Don't merge it Monday, actually, Tuesday is fine.
+I'm not around on Monday, sorry, on Tuesday I can help.
+I ordered two pizzas, actually, one was free.
+I need two, actually, one is enough.
+We have three builds, wait, one failed.
+Give me a second, sorry, first I need to save this.
+Give me a second, sorry, first let me save this.
+We leave in June, actually, may I ask why?
+I like the blue one, actually, I like the red one too.
+Let's not meet Tuesday, sorry, Wednesday at noon works for everyone.
+The demo is on Monday with the design team, sorry, on Tuesday.
+I was late, sorry, I was stuck in traffic.
+I'm sorry, two of them are missing.
+Leave at five, sorry, at six the store closes.
+He is six foot two, sorry, six foot three.
+We tried it twice, no, really.
+I actually finished it on Monday.
+I would rather meet on Tuesday.
+
+# Repeats that carry meaning.
+If I can help you, you should call me.
+If I can help you you should call me.
+If you want it, it is yours.
+If you want it it is yours.
+Turn it on on Monday.
+He came in in March.
+Come in, in fact, stay for dinner.
+Move on, on Monday we start again.
+What it is is a problem.
+What it is, is a problem.
+If you can, can you send it today?
+If you can can you send it today?
+If he says I can, I can.
+If we should, we should say so.
+As soon as I can, I can call.
+As much as I can I can help.
+If it works it works.
+Between you and I, I think he is wrong.
+If you will will you call me?
+It was so, so good.
+Will will call you tomorrow.
+The code is one two one two.
+Dial five five five one two one two.
+We went over and over and over it.
+It gets better bit by bit by bit.
+There, there, it will be fine.
+I know that that is true.
+She had had enough by then.
+That is what this is, this is a test.
+
+# Decimals, file names and abbreviations.
+Set the timeout to 2.5 seconds.
+Edit the .env file.
+Add .gitignore and .env to the repo.
+The margin is .5 inches.
+Open Sources/App.swift and check line 40.
+Let's meet at 3 p.m. on Friday.
+We start at 9 a.m. and finish at 5 p.m. most days.
+She moved to the U.S. economy desk.
+Bring snacks, e.g. chips, to the party.
+Compare this vs. the old version.
+Bring chips, etc., and some drinks.
+Ask Dr. Lee about it.
+He works at Apple Inc. in Cupertino.
+I went to UM for college.
+
+# Statements that start like questions.
+When I get home I'll call you.
+What I need is more time.
+What a great day.
+How to fix it is another story.
+How I fix it is up to me.
+Should be fine by Friday.
+Will do it tonight.
+Have a great weekend.
+Do not merge this yet.
+Do the laundry tonight.
+Which is why we stopped.
+Where we go next is up to you.
+
+# Everyday sentences.
+I mean it when I say this matters.
+Sorry about the delay, it won't happen again.
+No, that's not what I meant.
+No, Tuesday is fine.
+Wait, is that right?
+Actually, let's do it on Friday.
+We can meet Monday or Tuesday, whichever works.
+I have one meeting on Monday and two on Tuesday.
+The first test passed and the second one failed.
+Read chapters one, two, and three before Thursday.
+I said yes, no, and maybe in the same meeting.
+It took five minutes, not ten.
+Send it to me, not to him.
+They moved the launch from May to June.
+I like it, but it's not done.
+Never mind, I found it.
+You know what I like about it? It's simple.

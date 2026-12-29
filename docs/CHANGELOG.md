@@ -9,6 +9,13 @@ Newest first. Dates are commit dates on `main`, except the design-history entry.
 - Error messages no longer promise partial text that Parakeet does not produce.
 - Checked with a scripted microphone, and the Apple retry path with synthetic speech. Not yet checked with a real microphone change or screen lock.
 
+## 2026-12-28 - Cleanup stops changing what was said
+- Why: cleanup matched words without looking at the clause around them. "I'm not free Monday, sorry, Tuesday works" pasted as "I'm not free Tuesday works", and 53 of 93 ordinary test sentences came back changed.
+- A spoken correction now applies only when the words after the cue are a replacement value or a restated phrase. Repeated words are removed only where the words around them show a stutter, and number sequences never are.
+- Decimals, `.env`-style names and abbreviations such as "p.m." are no longer split. Statements such as "When I get home I will call you" no longer gain a question mark.
+- Added `Tests/ordinary-sentences.txt`, sentences that must come back unchanged. The cost: some real corrections and stutters now stay as spoken.
+- The published benchmark predates this change (`cleanup-v3`).
+
 ## 2026-12-22 - Stop hook warnings
 - Why: a live test showed two silent gaps. After blocking once, the Stop hook skipped its checks on the next stop, and a missing tool or environment skipped them with no visible message.
 - The next stop now runs the checks again. It never blocks twice in a row, so it cannot loop, but the user sees a warning if a check still fails or was skipped.

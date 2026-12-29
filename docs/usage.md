@@ -16,8 +16,8 @@ LocalFlow keeps the selected recognizer warm while idle without opening the micr
 
 After recognition, LocalFlow cleans the transcript in code (no language model) before pasting; **Copy original** recovers the recognizer's exact words. It:
 
-- removes `um`/`uh` and stutters (“the the”, “we should, we should”), keeping grammatical repeats such as “that that” and “had had”;
-- resolves clear spoken corrections: “Tuesday, sorry, Wednesday at 2:30” → “Wednesday at 2:30”, “five seconds, I mean eight seconds” → “eight seconds”, and restarted clauses (“send it to design, no wait, send it to engineering”). A correction is never applied if it would drop a negation or a code literal; unclear ones stay exactly as spoken;
+- removes `um`/`uh` and stutters (“the the”, “we should, we should”), keeping repeats that can be meant, such as “that that”, “turn it on on Monday”, “if I can help you, you should” and “one two one two”;
+- resolves clear spoken corrections: “Tuesday, sorry, Wednesday at 2:30” → “Wednesday at 2:30”, “five seconds, I mean eight seconds” → “eight seconds”, and restarted clauses (“send it to design, no wait, send it to engineering”). A correction is never applied if it would drop a negation or a code literal; unclear ones stay exactly as spoken, including a cue followed by a new clause (“Monday, sorry, Tuesday works”);
 - formats “first…, second…, third…” and “one…, two…, three…” as a numbered list, honors spoken “new paragraph” / “new line”, adds paragraph breaks in long dictations at clear topic shifts, and restores a missing final period or question mark;
 - spells file names: “test dash insertion dot sh” → `test-insertion.sh`; vocabulary entries such as `Sources/TextInsertion.swift` also match their spoken form;
 - applies your explicit corrections (below).
