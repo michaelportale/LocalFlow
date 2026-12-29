@@ -77,6 +77,20 @@ MainActor.assumeIsolated {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/localflow-\(name).png"))
     }
+    // Shortcuts reach a text view only through the main menu, even though this app never shows one.
+    let editor = descendants(view).compactMap { $0 as? NSTextView }.first { $0.isEditable }!
+    editor.string = "select me"
+    window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(editor)
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    let selectAll = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                     characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+    precondition(app.mainMenu?.performKeyEquivalent(with: selectAll) == true, "The main menu handles editing shortcuts")
+    let shortcuts = app.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
+    for (key, action) in [("x", #selector(NSText.cut(_:))), ("c", #selector(NSText.copy(_:))), ("v", #selector(NSText.paste(_:))), ("a", #selector(NSText.selectAll(_:)))] {
+        precondition(shortcuts.contains { $0.keyEquivalent == key && $0.action == action && $0.keyEquivalentModifierMask == .command && $0.target == nil },
+                     "Command-\(key.uppercased()) works in LocalFlow's own editors")
+    }
     delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
     print("PASS: dictation leaves settings hidden; explicit reopen shows settings; compact tabs fit minimum width, build label present, native UI rendered; no microphone/model I/O")
 }

@@ -95,6 +95,50 @@ struct PasteExpectation {
     }
 }
 
+/// Dictated text offered on the clipboard for one paste. The words are handed over only when something asks for them,
+/// which shows whether anything read them at all.
+final class StagedText: NSObject, NSPasteboardItemDataProvider {
+    private let text: String
+    /// System uptime of the first read. It may have been a clipboard manager, so it never proves an insertion.
+    private(set) var readAt: TimeInterval?
+
+    init(_ text: String) { self.text = text }
+
+    /// Replaces the clipboard. The text stays on this Mac instead of syncing to the person's other devices.
+    func write(to board: NSPasteboard) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setDataProvider(self, forTypes: [.string]) else { return false }
+        // Clipboard managers that follow nspasteboard.org skip items with this type.
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        board.prepareForNewContents(with: .currentHostOnly)
+        return board.writeObjects([item])
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        if readAt == nil { readAt = ProcessInfo.processInfo.systemUptime }
+        item.setString(text, forType: type)
+    }
+}
+
+/// How long dictated text stays on the clipboard after the paste shortcut is sent. Times are seconds since then.
+enum PasteWait {
+    /// Putting the old clipboard back before a slow app reads it would paste the old clipboard into the field.
+    /// `replaced` means the person copied something newer, so the words can no longer be read.
+    static func isOver(elapsed: TimeInterval, readAt: TimeInterval?, replaced: Bool = false) -> Bool {
+        guard let readAt else { return replaced || elapsed >= 3 }
+        // The first read may not be the target's, so never cut its first second short.
+        return elapsed >= max(1, readAt + 0.5)
+    }
+
+    static func result(wasRead: Bool, canConfirm: Bool) -> String {
+        // A frozen app can still act on the shortcut later, so this cannot say that nothing was inserted.
+        guard wasRead else { return "The app has not taken the paste. Check the field; use Copy text if needed." }
+        return canConfirm
+            ? "Paste sent, but insertion was not confirmed. Check the field; use Copy text if needed."
+            : "Paste sent. This editor cannot confirm insertion. Check the field; use Copy text if needed."
+    }
+}
+
 struct PendingPaste {
     private(set) var token: UUID?
     private var restoration: (() -> Void)?
@@ -340,6 +384,7 @@ final class TextInsertion {
         let text = Self.joining(dictated, after: precedingCharacter(pid: pid, field: original))
 
         let board = pasteboard
+        let savedCount = board.changeCount
         var saved: [NSPasteboardItem] = []
         // Don't clear a clipboard we cannot faithfully snapshot.
         for item in board.pasteboardItems ?? [] {
@@ -360,8 +405,10 @@ final class TextInsertion {
         down.flags = .maskCommand
         up.flags = .maskCommand
         if let message = validationMessage(pid: pid, original: original) { return message }
-        board.clearContents()
-        guard board.setString(text, forType: .string) else {
+        // A copy made since the snapshot would be lost.
+        guard board.changeCount == savedCount else { return "Clipboard could not be preserved. Nothing inserted; use Copy text." }
+        let stagedText = StagedText(text)
+        guard stagedText.write(to: board) else {
             board.clearContents()
             if !saved.isEmpty { board.writeObjects(saved) }
             return "Could not stage paste. Use Copy text."
@@ -375,22 +422,22 @@ final class TextInsertion {
         }
         let expected = PasteExpectation(original: selection?.value, range: selection?.range,
                                        ranges: selection?.ranges, text: text)
+        let sent = ProcessInfo.processInfo.systemUptime
         // Target the captured process; never simulate Return/Send.
         down.postToPid(pid)
         up.postToPid(pid)
         lastPaste = (pid, original, text, Date())
-        let deadline = DispatchTime.now() + 1
         let window = selection.flatMap { s in s.value.flatMap { value in s.range.flatMap { EditWindow(original: value, range: $0) } } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, deadline: deadline, text: text, window: window)
+            self?.checkDelivery(operation, pid: pid, field: original, expected: expected, staged: stagedText, stagedCount: staged, sent: sent, text: text, window: window)
         }
         return "Pasting into the original text field…"
     }
 
     private func checkDelivery(_ operation: UUID, pid: pid_t, field: AXUIElement,
-                               expected: PasteExpectation, deadline: DispatchTime, text: String, window: EditWindow?) {
+                               expected: PasteExpectation, staged: StagedText, stagedCount: Int, sent: TimeInterval, text: String, window: EditWindow?) {
         guard pendingPaste.token == operation else { return }
-        if expected.value != nil, DispatchTime.now() < deadline {
+        if expected.value != nil {
             reads.reset()
             if isTrusted(), frontmostApplication()?.processIdentifier == pid,
                let current = focusedField(pid), CFEqual(current, field), fieldIssue(current) == nil,
@@ -402,15 +449,16 @@ final class TextInsertion {
                 return
             }
         }
-        if DispatchTime.now() >= deadline {
-            let message = expected.value == nil
-                ? "Paste sent. This editor cannot confirm insertion. Check the field; use Copy text if needed."
-                : "Paste sent, but insertion was not confirmed. Check the field; use Copy text if needed."
+        if PasteWait.isOver(elapsed: ProcessInfo.processInfo.systemUptime - sent, readAt: staged.readAt.map { $0 - sent },
+                            replaced: pasteboard.changeCount != stagedCount) {
+            // The next dictation must not add a space after words that never arrived.
+            if staged.readAt == nil { lastPaste = nil }
+            let message = PasteWait.result(wasRead: staged.readAt != nil, canConfirm: expected.value != nil)
             if pendingPaste.complete(operation) { onDelivery?(message) }
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: min(.now() + 0.05, deadline)) { [weak self] in
-            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, deadline: deadline, text: text, window: window)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.checkDelivery(operation, pid: pid, field: field, expected: expected, staged: staged, stagedCount: stagedCount, sent: sent, text: text, window: window)
         }
     }
 

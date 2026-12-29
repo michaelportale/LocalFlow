@@ -42,7 +42,8 @@ Deterministic code, no language model. It removes fillers and stutters, resolves
 ## Insertion safety
 
 - The destination is the editable field focused at capture, revalidated at release and again before pasting (app, element, protection, selection, content). A change means no paste.
-- Delivery is one targeted Command-V with the clipboard preserved and restored if unchanged. Direct Accessibility text writes are not used because they can report false success. Delivery is "confirmed" only when readback matches; otherwise it is reported as unconfirmed.
+- Delivery is one targeted Command-V with the clipboard preserved and restored if unchanged. Direct Accessibility text writes are not used because they can report false success. Delivery is "confirmed" only when readback matches; otherwise it is reported as unconfirmed, or as not taken when nothing read the text.
+- The dictated text is a clipboard promise limited to this Mac and marked transient. The first read only sets how long to wait (one to three seconds); it may be a clipboard manager, so it never confirms an insertion.
 - Never presses Return or Send, never retries a paste, rejects password and unknown field roles. Cancellation, errors, sleep/lock and stale results cannot insert. The last transcript stays recoverable in memory.
 - Limits: 120 s recording cap and 8 s finalization timeout, scheduled in common run-loop modes.
 

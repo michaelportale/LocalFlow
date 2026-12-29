@@ -50,6 +50,8 @@ struct IndicatorFeedback {
         case "Paste sent. This editor cannot confirm insertion. Check the field; use Copy text if needed.",
              "Paste sent, but insertion was not confirmed. Check the field; use Copy text if needed.":
             return Self(title: "Paste sent", detail: "Check \(target ?? "your text field") · Mic off", kind: .unconfirmed)
+        case "The app has not taken the paste. Check the field; use Copy text if needed.":
+            return Self(title: "Paste not taken", detail: "Check \(target ?? "your text field") · Mic off", kind: .unconfirmed)
         case "Focus changed or field is protected. Nothing inserted; use Copy text.",
              "Could not verify the text selection. Nothing inserted; use Copy text.",
              "The text or selection changed. Nothing inserted; use Copy text.",

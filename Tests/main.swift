@@ -77,6 +77,8 @@ for message in ["Not inserted", "Inserted transcript into the original text fiel
     check(feedback.kind != .success && feedback.duration == 5, "unrecognized feedback containing success words cannot claim success")
 }
 check(IndicatorFeedback.resolve("Cancelled. Nothing was inserted. Any text remains here until your next recording.").kind == .notice, "cancellation is neutral and never an insertion success")
+let unreadFeedback = IndicatorFeedback.resolve("The app has not taken the paste. Check the field; use Copy text if needed.", target: "Codex")
+check(unreadFeedback.kind == .unconfirmed && unreadFeedback.title == "Paste not taken" && unreadFeedback.detail.contains("Codex"), "a paste the app has not read is distinct from a paste that was sent")
 print("PASS: \(checks) behavioral checks")
 
 // Catch wrong resampling ratios, silent samples, and reuse of the audio tap's memory.

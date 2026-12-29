@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         buildWindow()
         buildMenu()
+        buildMainMenu()
         dictation.keepsAudio = { UserDefaults.standard.bool(forKey: DictationArchive.enabledKey) }
         insertion.observeEdits = { UserDefaults.standard.bool(forKey: Self.learnDefaultsKey) }
         insertion.onEditsSettled = { [weak self] delivered, edited in self?.learn(delivered: delivered, edited: edited) }
@@ -174,6 +175,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
         }
+    }
+
+    /// This app shows no menu bar, but Cut, Copy, Paste and Select All still reach its editors only through a main menu.
+    private func buildMainMenu() {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let menu = NSMenu()
+        // macOS treats the first item as the application menu.
+        menu.addItem(NSMenuItem())
+        menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        NSApp.mainMenu = menu
     }
 
     private func buildMenu() {
