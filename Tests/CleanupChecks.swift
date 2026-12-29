@@ -44,6 +44,64 @@ enum CleanupChecks {
         expect("Book it for Friday. Scratch that.", "", "scratch that removes the previous sentence")
         expect("Don't edit the file yet, sorry, don't edit the tests yet.", "Don't edit the tests yet.", "negation parity holds when both clauses are negative")
 
+        // Corrections that must keep working however strict the guards get.
+        expect("Set the timeout to 5 seconds, I mean 2.5.", "Set the timeout to 2.5 seconds.", "a decimal repair is kept whole")
+        expect("Let's meet at 3 p.m., sorry, 4 p.m. on Friday.", "Let's meet at 4 p.m. on Friday.", "an abbreviation does not end the repair")
+        expect("I'm not free Monday, sorry, Tuesday.", "I'm not free Tuesday.", "a bare value after a negation is a plain correction")
+        expect("I'm not free Monday, sorry, Tuesday, but Wednesday works.", "I'm not free Tuesday, but Wednesday works.", "a comma closes the repaired value")
+        expect("Meet me Tuesday, sorry, Wednesday morning.", "Meet me Wednesday morning.", "a time of day may follow the repair")
+        expect("Meet Tuesday, sorry, Wednesday so we can talk.", "Meet Wednesday so we can talk.", "a new clause after a conjunction is not part of the repair")
+        expect("It costs twenty, sorry, thirty dollars.", "It costs thirty dollars.", "a unit spoken only after the repair")
+        expect("We're on the second, sorry, third floor.", "We're on the third floor.", "an ordinal correction")
+        expect("Call me at four, sorry, at six tomorrow.", "Call me at six tomorrow.", "a preposition-aligned correction with a day")
+
+        expect("Set it to ten, sorry, twenty and make sure it is saved.", "Set it to twenty and make sure it is saved.", "a second instruction after and is not part of the repair")
+        expect("Meet me Monday, sorry, Tuesday next week.", "Meet me Tuesday next week.", "a date phrase may continue after the day")
+        expect("Meet me Monday, sorry, Tuesday around noon.", "Meet me Tuesday around noon.", "an approximate time may follow the day")
+        expect("Meet me Monday, sorry, Tuesday 3 p.m.", "Meet me Tuesday 3 p.m.", "a time may follow the day")
+        expect("Cancel the Monday, sorry, Tuesday meeting.", "Cancel the Tuesday meeting.", "a day used as an adjective")
+        expect("Meet on Monday morning, sorry, Tuesday afternoon.", "Meet on Tuesday afternoon.", "the part of the day is corrected too")
+        expect("Schedule it for Monday at three, sorry, Tuesday at four.", "Schedule it for Tuesday at four.", "day and time are corrected together")
+        expect("Meet me at 4, sorry, 5 and also bring the laptop.", "Meet me at 5 and also bring the laptop.", "also in the next clause does not block a value repair")
+        expect("It costs $20, sorry, $30.", "It costs $30.", "a currency sign is not doubled")
+        expect("It costs $20 a month, sorry, $30.", "It costs $30 a month.", "a currency sign is kept with the words after it")
+
+        // Stutters that are still removed.
+        expect("It's in in the folder.", "It's in the folder.", "in in after a form of be")
+        expect("He was was late and we will will fix it.", "He was late and we will fix it.", "a doubled verb after a pronoun")
+        expect("Do you you want to come?", "Do you want to come?", "a doubled pronoun after an auxiliary")
+        expect("We tested it and then and then we shipped it.", "We tested it and then we shipped it.", "and then twice")
+        expect("There are two there are two bugs.", "There are two bugs.", "a repeated phrase with one number")
+        expect("We stopped because we need to, we need to fix the bug.", "We stopped because we need to fix the bug.", "a restart after because")
+        expect("I, I think the, the build is broken.", "I think the build is broken.", "a stutter across a comma")
+        expect("The issue is is that it it fails.", "The issue is that it fails.", "is is after a noun, it it after a conjunction")
+        expect("It it fails and you you know why.", "It fails and you know why.", "pronoun stutters at a clause start")
+
+        // File names, abbreviations and marks.
+        expect("Add a dot env file.", "Add a .env file.", "an article is not a file stem")
+        expect("Edit dot env now.", "Edit .env now.", "dot env is a file of its own")
+        expect("Open the dot json file.", "Open the .json file.", "an extension on its own")
+        expect("Thanks. Um, new paragraph. Next thing.", "Thanks.\n\nNext thing.", "a filler before a command does not double the mark")
+        expect("Will is coming to dinner tonight", "Will is coming to dinner tonight.", "a name is not a question word")
+        expect("When I get home I will call you", "When I get home I will call you.", "a subordinate clause is not a question")
+        expect("Do not merge this yet", "Do not merge this yet.", "an instruction is not a question")
+        expect("Did the build pass", "Did the build pass?", "a real question still gets its mark")
+        expect("What's the plan", "What's the plan?", "a contracted question")
+        expect("How big is the file", "How big is the file?", "how with an adjective")
+        expect("Can't you see it", "Can't you see it?", "a negative question")
+        expect("What time is the meeting", "What time is the meeting?", "a question with a noun after what")
+
+        // Ordinary sentences come back exactly as spoken. All damage is listed before failing.
+        let corpus = try String(contentsOfFile: "Tests/ordinary-sentences.txt", encoding: .utf8)
+            .components(separatedBy: .newlines).filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        check(corpus.count >= 80, "the ordinary-sentence file was found")
+        let damaged = corpus.compactMap { line -> String? in
+            let output = TranscriptCleanup().clean(line).text
+            return output == line ? nil : "  spoken: \(line)\n  pasted: \(output)"
+        }
+        check(damaged.isEmpty, "\(damaged.count) of \(corpus.count) ordinary sentences changed\n" + damaged.joined(separator: "\n"))
+        checks += corpus.count - 1
+
         // Wording that must survive.
         expect("Run test-insertion.sh. Don't edit Sources/TextInsertion.swift yet.", "Run test-insertion.sh. Don't edit Sources/TextInsertion.swift yet.", "filename, path and negation untouched")
         expect("I think he said Lakeview or Lakewood.", "I think he said Lakeview or Lakewood.", "alternatives without a cue are preserved")

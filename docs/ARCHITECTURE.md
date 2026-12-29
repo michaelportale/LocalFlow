@@ -37,7 +37,7 @@ Both are US English. Neither model is downloaded without explicit confirmation.
 
 ## Cleanup
 
-Deterministic code, no language model. It removes fillers and stutters, resolves clear spoken corrections ("Tuesday, sorry, Wednesday"), formats spoken lists, honors "new paragraph", spells file names, and applies the user's explicit corrections. It may only delete or reorder the speaker's words, apart from explicit corrections and vocabulary spellings. A correction that would drop a negation or code literal is refused, and ambiguous ones stay as spoken. It runs while the session is finishing, so Escape cancels it. "Copy original" recovers the raw recognizer text. A language-model repair step was evaluated and rejected (see README).
+Deterministic code, no language model. It removes fillers and stutters, resolves clear spoken corrections ("Tuesday, sorry, Wednesday"), formats spoken lists, honors "new paragraph", spells file names, and applies the user's explicit corrections. It may only delete or reorder the speaker's words, apart from explicit corrections and vocabulary spellings. A correction that would drop a negation or code literal is refused, and ambiguous ones stay as spoken, including a cue that opens a new clause. `Tests/ordinary-sentences.txt` lists sentences that must come back unchanged; add to it whenever cleanup damages one. It runs while the session is finishing, so Escape cancels it. "Copy original" recovers the raw recognizer text. A language-model repair step was evaluated and rejected (see README).
 
 ## Insertion safety
 
