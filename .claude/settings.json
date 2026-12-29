@@ -1,64 +1,149 @@
 {
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
-      "Bash(bash test.sh)",
-      "Bash(bash test-*.sh)",
-      "Bash(bash build.sh)",
-      "Bash(shellcheck *)",
-      "Bash(git status *)",
-      "Bash(git diff *)",
-      "Bash(git log *)",
-      "Bash(git add -A)",
-      "Bash(git add -u)",
-      "Bash(git add .)",
-      "Bash(git add -- *)",
-      "Bash(git commit *)",
-      "Bash(git switch -c *)",
-      "Bash(git push)",
-      "Bash(git push -u origin *)",
-      "Bash(git push origin *)",
-      "Bash(gh pr create *)",
-      "Bash(gh pr view *)",
-      "Bash(gh pr checks *)",
-      "Bash(gh pr merge * --squash *)"
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git switch:*)",
+      "Bash(git checkout -b:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git fetch:*)",
+      "Bash(git pull:*)",
+      "Bash(git push:*)",
+      "Bash(git stash:*)",
+      "Bash(git worktree list:*)",
+      "Bash(git worktree add:*)",
+      "Bash(git worktree remove:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr diff:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Bash(gh repo view:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(grep:*)",
+      "Bash(rg:*)",
+      "Bash(find:*)",
+      "Bash(jq:*)",
+      "Bash(which:*)",
+      "Bash(npm test:*)",
+      "Bash(npm run:*)",
+      "Bash(npx vitest:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx biome:*)",
+      "Bash(pytest:*)",
+      "Bash(ruff:*)",
+      "Bash(shellcheck:*)",
+      "Bash(npm view:*)",
+      "Bash(du:*)",
+      "Bash(mdfind:*)"
     ],
     "deny": [
+      "Read(~/.config/git/personal-denylist)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean -f*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
       "Read(**/.env*)",
       "Read(**/*.p8)",
       "Read(**/*.pem)",
-      "Read(./local-data/**)",
-      "Read(./recordings/**)",
-      "Read(./transcripts/**)",
-      "Read(./.build/**)",
-      "Read(./dist/**)",
-      "Bash(git add -f*)",
-      "Bash(git add --force*)",
-      "Bash(git add * -f*)",
-      "Bash(git add * --force*)",
-      "Bash(git add --f*)",
-      "Bash(git add * --f*)",
+      "Bash(git stash clear*)"
+    ],
+    "ask": [
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push * --force*)",
       "Bash(git push * -f*)",
-      "Bash(git push * +*)",
-      "Bash(gh workflow run *)",
-      "Bash(gh secret *)"
+      "Bash(rm -rf*)",
+      "Bash(rm -fr*)",
+      "Bash(git add -f*)",
+      "Bash(git add --force*)",
+      "mcp__supabase__execute_sql",
+      "Bash(supabase functions deploy*)",
+      "Bash(supabase db push*)",
+      "Bash(rm -r -f*)",
+      "Bash(find * -delete*)",
+      "Bash(find * -exec*)",
+      "Bash(git branch -D*)",
+      "Bash(git stash drop*)",
+      "Bash(git worktree remove --force*)",
+      "Bash(git worktree remove -f*)"
     ]
   },
+  "model": "opus[1m]",
   "hooks": {
-    "Stop": [
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/block-bypass.sh"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-checks.sh",
-            "timeout": 60,
-            "statusMessage": "Running the tests for changed Swift files"
+            "command": "\"$HOME\"/ObsidianHomeBase/_tools/hooks/session_end.sh claude",
+            "timeout": 5
           }
         ]
       }
     ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/ponytail-statusline.sh"
+  },
+  "enabledPlugins": {
+    "github@claude-plugins-official": false,
+    "skill-creator@claude-plugins-official": false,
+    "superpowers@claude-plugins-official": true,
+    "ponytail@ponytail": true
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    }
+  },
+  "effortLevel": "medium",
+  "modelSettings": {
+    "claude-opus-5": {
+      "effortLevel": "medium"
+    },
+    "claude-opus-5-5": {
+      "effortLevel": "medium"
+    }
+  },
+  "pluginConfigs": {
+    "ponytail@ponytail": {
+      "options": {
+        "ledger": false,
+        "sendNames": false
+      }
+    }
+  },
+  "tui": "fullscreen",
+  "skipWorkflowUsageWarning": true,
+  "theme": "dark-daltonized",
+  "agentPushNotifEnabled": true,
+  "feedbackSurveyState": {
+    "lastShownTime": 1755587735249
   }
 }
