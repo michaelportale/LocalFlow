@@ -23,18 +23,32 @@ enum MicrophoneIndicatorState: Equatable {
     }
 }
 
-struct IndicatorFeedback {
+struct IndicatorFeedback: Equatable {
     enum Kind { case success, pending, unconfirmed, notice, failure }
     let title: String
     let detail: String
     var duration: Double = 5
     var kind: Kind = .failure
 
-    static func resolve(_ message: String, target: String? = nil) -> Self {
+    static func resolve(_ message: String, target: String? = nil, microphoneChanged: Bool = false) -> Self {
+        var feedback = resolve(message, target: target)
+        // The words are only the part spoken before the microphone changed, so say so for long enough to read.
+        if microphoneChanged && feedback.kind != .pending && !message.hasSuffix(keptRecordingNote) {
+            feedback = Self(title: feedback.title, detail: "Microphone changed · Recording ended early", kind: feedback.kind)
+        }
+        return feedback
+    }
+
+    private static func resolve(_ message: String, target: String?) -> Self {
         if message.hasPrefix("No accessible text field is focused") {
             return Self(title: "Click a text field first", detail: "Mic stayed off", kind: .notice)
         }
+        if message.hasSuffix(keptRecordingNote) {
+            return Self(title: "Recording kept", detail: "Mic off · Open LocalFlow to retry")
+        }
         switch message {
+        case "Recording recovered. Nothing was inserted; use Copy text.":
+            return Self(title: "Recording recovered", detail: "Mic off · Copy text in LocalFlow", kind: .success)
         case "Inserted transcript into the original text field.":
             return Self(title: target.map { "Inserted into \($0)" } ?? "Inserted", detail: "Mic off", duration: 1.2, kind: .success)
         case "Copied. Paste your words wherever you want.":

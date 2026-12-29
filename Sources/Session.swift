@@ -48,3 +48,5 @@ struct InsertionContext {
 func shouldRestoreClipboard(stagedCount: Int, currentCount: Int) -> Bool {
     stagedCount == currentCount
 }
+/// Ends every failure message whose audio can still be transcribed.
+let keptRecordingNote = "Your recording is kept. Choose Retry."

@@ -18,7 +18,7 @@ Audio is buffered in memory only. Nothing is written to disk unless the user opt
 | App shell, settings window, menu bar, setup status | `App.swift` |
 | Session state machine (one owner per dictation; stale callbacks are ignored) | `Session.swift` |
 | Shortcut gestures: hold Right Option, Right Option + Command hands-free, Escape cancels, Control-Shift-D fallback | `Shortcut.swift` |
-| Capture and recognition | `Dictation.swift`, `AudioConversion.swift`, `Parakeet.swift` (FluidAudio; compiles to a stub without it), `SpeechPreparation.swift` (pre-warmed Apple `DictationTranscriber`) |
+| Capture and recognition | `Dictation.swift`, `Microphone.swift`, `AudioConversion.swift`, `Parakeet.swift` (FluidAudio; compiles to a stub without it), `SpeechPreparation.swift` (pre-warmed Apple `DictationTranscriber`) |
 | Transcript cleanup, deadline and cancellation | `Cleanup.swift`, `Finishing.swift` |
 | Vocabulary, explicit corrections, name-boost guard | `Vocabulary.swift`, `Corrections.swift` |
 | Destination validation and paste delivery | `TextInsertion.swift` |
@@ -44,7 +44,9 @@ Deterministic code, no language model. It removes fillers and stutters, resolves
 - The destination is the editable field focused at capture, revalidated at release and again before pasting (app, element, protection, selection, content). A change means no paste.
 - Delivery is one targeted Command-V with the clipboard preserved and restored if unchanged. Direct Accessibility text writes are not used because they can report false success. Delivery is "confirmed" only when readback matches; otherwise it is reported as unconfirmed.
 - Never presses Return or Send, never retries a paste, rejects password and unknown field roles. Cancellation, errors, sleep/lock and stale results cannot insert. The last transcript stays recoverable in memory.
-- Limits: 120 s recording cap and 8 s finalization timeout, scheduled in common run-loop modes.
+- A recording that ends without a transcript stays in memory (one, 16 kHz) until a retry has read it or a newer one fails. A retry shows its text and never pastes. A deliberate cancel discards the audio. `DictationEnvironment` lets `test-recording.sh` drive this with a scripted microphone and recognizer.
+- A microphone change finishes the recording early instead of failing it. `AVAudioEngine` stops itself first and must not be released inside its notification handler.
+- Limits: 120 s recording cap, 8 s finalization timeout and 60 s for a retry, scheduled in common run-loop modes.
 
 ## Privacy constraints
 

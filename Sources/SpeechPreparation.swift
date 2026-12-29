@@ -116,4 +116,37 @@ final class SpeechPreparation {
             if let prepared = try? await task.value { await dispose(prepared) }
         }
     }
+
+    /// Transcribes a finished 16 kHz recording, for a retry. Live dictation streams instead.
+    func transcribe(_ samples: [Float]) async throws -> String {
+        let prepared = try await take()
+        let analyzer = prepared.analyzer
+        return try await withTaskCancellationHandler {
+            do {
+                guard let recorded = AVAudioPCMBuffer(pcmFormat: SampleBuffer.format, frameCapacity: AVAudioFrameCount(samples.count)) else {
+                    throw LocalFlowError.message("Could not allocate an audio buffer.")
+                }
+                recorded.frameLength = recorded.frameCapacity
+                samples.withUnsafeBufferPointer { recorded.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+                let conversion = try AudioConversion(from: SampleBuffer.format, to: prepared.format)
+                let buffers = [try conversion.convert(recorded), try conversion.flush()].filter { $0.frameLength > 0 }
+                let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
+                buffers.forEach { input.yield(AnalyzerInput(buffer: $0)) }
+                input.finish()
+                let text = Task {
+                    var text = ""
+                    for try await result in prepared.transcriber.results where result.isFinal { text += String(result.text.characters) }
+                    return text
+                }
+                try await analyzer.start(inputSequence: stream)
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+                return try await text.value
+            } catch {
+                await analyzer.cancelAndFinishNow()
+                throw error
+            }
+        } onCancel: {
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+    }
 }
