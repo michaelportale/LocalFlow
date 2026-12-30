@@ -16,6 +16,8 @@ private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 private final class ClipboardTextView: NSTextView {
     var board: NSPasteboard!
     var pasteCount = 0
+    var ignoresPaste = false
+    var pasteDelay: TimeInterval = 0
 
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         if selector == #selector(setAccessibilitySelectedText(_:)) { return false }
@@ -23,6 +25,9 @@ private final class ClipboardTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
+        if ignoresPaste { return }
+        // An app that is busy when the shortcut arrives reads the clipboard late.
+        if pasteDelay > 0 { Thread.sleep(forTimeInterval: pasteDelay) }
         pasteCount += 1
         if let text = board.string(forType: .string) {
             insertText(text, replacementRange: selectedRange())
@@ -86,6 +91,8 @@ private final class InsertionFixture {
             clipboard.string = "alpha BETA gamma"
             window.makeFirstResponder(clipboard)
             clipboard.setSelectedRange(NSRange(location: 6, length: 4))
+        case "ignoring": clipboard.ignoresPaste = true
+        case "slow": clipboard.ignoresPaste = false; clipboard.pasteDelay = 1.6
         case "quit": NSApp.terminate(nil)
         default: break
         }
@@ -168,6 +175,7 @@ enum InsertionSmoke {
         check(!noApp.capture(), "missing frontmost app cannot become an insertion target")
         checkAccessibilityFailures()
         checkPasteConfirmation()
+        checkStagedText()
 
         guard CommandLine.arguments.contains("--native") else {
             print("PASS: pure insertion checks only; native window/focus tests require explicit --native")
@@ -256,6 +264,31 @@ enum InsertionSmoke {
         check(!shouldRestoreClipboard(stagedCount: 8, currentCount: 9), "a newer clipboard copy is preserved")
     }
 
+    private static func checkStagedText() {
+        let board = NSPasteboard(name: NSPasteboard.Name("localflow-staged-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let staged = StagedText("dictated words")
+        check(staged.write(to: board), "dictated text is staged")
+        check(board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) == true, "clipboard managers are told the text is temporary")
+        check(staged.readAt == nil, "looking at the clipboard's types is not a read")
+        check(board.string(forType: .string) == "dictated words", "a paste receives the dictated words")
+        check(staged.readAt != nil, "reading the words is noticed")
+        board.clearContents()
+        check(board.string(forType: .string) == nil, "restoring removes the dictated words")
+
+        check(!PasteWait.isOver(elapsed: 0.9, readAt: 0.1), "an early read may be a clipboard manager's, so the target still gets its full second")
+        check(PasteWait.isOver(elapsed: 1.0, readAt: 0.1), "a read paste settles after one second")
+        check(!PasteWait.isOver(elapsed: 1.5, readAt: nil), "an unread paste keeps its words on the clipboard for a slow app")
+        check(!PasteWait.isOver(elapsed: 2.3, readAt: 2.0) && PasteWait.isOver(elapsed: 2.5, readAt: 2.0), "a late read leaves time to confirm the result")
+        check(PasteWait.isOver(elapsed: 3.0, readAt: nil), "an app that never reads cannot hold the clipboard")
+        check(PasteWait.isOver(elapsed: 0.2, readAt: nil, replaced: true), "a newer copy ends the wait, because the words can no longer be read")
+        check(!PasteWait.isOver(elapsed: 0.2, readAt: 0.1, replaced: true), "a newer copy does not cut short a paste that was read")
+        let unread = PasteWait.result(wasRead: false, canConfirm: true)
+        check(unread.contains("has not taken the paste") && !unread.contains("Nothing inserted"), "an unread paste never claims that nothing will be inserted: the app may still act on it")
+        check(PasteWait.result(wasRead: true, canConfirm: true).hasPrefix("Paste sent") && PasteWait.result(wasRead: true, canConfirm: false).hasPrefix("Paste sent"),
+              "a read alone never claims insertion")
+    }
+
     @MainActor private static func runNativeChecks() {
         let board = NSPasteboard(name: NSPasteboard.Name("localflow-insertion-test-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
@@ -332,6 +365,24 @@ enum InsertionSmoke {
         board.setString("new copy", forType: .string)
         insertion.restoreClipboardNow()
         check(board.string(forType: .string) == "new copy", "restoration preserves a newer copy")
+        board.clearContents()
+        board.setString("original private clipboard", forType: .string)
+        _ = fixture.send("clipboard")
+        _ = fixture.send("ignoring")
+        check(insertion.capture(), "capture before an ignored paste")
+        _ = insertion.insert("never read")
+        RunLoop.current.run(until: Date().addingTimeInterval(3.3))
+        check(deliveries.last?.contains("has not taken the paste") == true, "an app that ignores the paste is reported")
+        check(board.string(forType: .string) == "original private clipboard", "an ignored paste still restores the clipboard")
+
+        _ = fixture.send("clipboard")
+        _ = fixture.send("slow")
+        check(insertion.capture(), "capture before a slow paste")
+        _ = insertion.insert("slow words")
+        RunLoop.current.run(until: Date().addingTimeInterval(3.3))
+        check(fixture.send("state")["clipboard"] == "alpha slow words gamma", "a slow app pastes the dictation, not the old clipboard")
+        check(deliveries.last?.contains("Inserted transcript") == true, "a slow paste is still confirmed")
+        check(board.string(forType: .string) == "original private clipboard", "a slow paste still restores the clipboard")
         print("PASS: native checks used only the isolated fixture and private clipboard; no microphone used")
     }
 }

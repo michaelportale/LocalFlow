@@ -2,6 +2,12 @@
 
 Newest first. Dates are commit dates on `main`, except the design-history entry.
 
+## 2026-12-28 - Paste keeps dictated text private and waits for slow apps
+- Why: every dictation could sync to other Apple devices and be stored by clipboard managers. The old clipboard also came back after one second, so a busy app could paste that instead of the dictation.
+- Dictated text now stays on this Mac's clipboard and is marked temporary. **Copy text** still makes an ordinary copy.
+- The text is handed over only when something reads it. Unread text stays up to three seconds, and a paste nothing read now says so instead of "Paste sent". A read alone never counts as an insertion.
+- Command-X, C, V and A now work in LocalFlow's own editors, which had no Edit menu behind them.
+
 ## 2026-12-28 - Cleanup stops changing what was said
 - Why: cleanup matched words without looking at the clause around them. "I'm not free Monday, sorry, Tuesday works" pasted as "I'm not free Tuesday works", and 53 of 93 ordinary test sentences came back changed.
 - A spoken correction now applies only when the words after the cue are a replacement value or a restated phrase. Repeated words are removed only where the words around them show a stutter, and number sequences never are.
