@@ -58,6 +58,17 @@ enum SpeechSmoke {
             throw LocalFlowError.message("Expected speech-check phrases were not recognized.")
         }
         print("PASS: real on-device transcription")
+        // The same words through the path Retry uses: a finished 16 kHz recording.
+        file.framePosition = 0
+        let source = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: source)
+        let recording = SampleBuffer()
+        recording.append(try AudioConversion(from: file.processingFormat, to: SampleBuffer.format).convert(source))
+        let retried = try await preparation.transcribe(recording.contents())
+        guard retried.lowercased().contains("keeps my voice on this mac"), retried.lowercased().contains("short transcription test") else {
+            throw LocalFlowError.message("Retry did not recognize the kept recording: \(retried)")
+        }
+        print("PASS: a kept recording transcribes again")
         print(String(format: "Audio duration: %.2f s; file analysis and finalization: %.2f s", Double(file.length) / file.processingFormat.sampleRate, Date().timeIntervalSince(started)))
     }
 }

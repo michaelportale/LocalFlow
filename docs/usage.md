@@ -56,6 +56,14 @@ Saved terms are passed to `AnalysisContext.contextualStrings[.general]` before a
 
 **Keep dictations for evaluation** (Setup, opt-in, with confirmation) saves each finished dictation's audio (16 kHz WAV, ~32 KB/s) and text in `~/Library/Application Support/LocalFlow/Evaluation` (owner-only). Cancelled dictations are never kept. Half are held out for blind review. Retention follows use: `bench/round.py close` marks a review round's dictations consumed and LocalFlow deletes them at its next save or launch; unreviewed ones are deleted after 30 days, and the oldest go first above 500 MB. **Delete kept dictations** removes everything. This is supported with `DictationTranscriber`; the earlier `SpeechTranscriber` engine was changed because its support for these hints was not established. Vocabulary biases recognition; it does not guarantee spelling or perform fuzzy transcript substitutions. Real-voice accuracy improvements have not been measured.
 
+## When a recording does not finish
+
+If recognition fails or times out, or the Mac sleeps or locks while you speak, LocalFlow keeps that recording and says **Recording kept**. Choose **Retry** in the window, or **Retry last recording** in the menu, to transcribe it again with the recognizer selected in Setup. The words appear in the window for **Copy text**; Retry never pastes, because the original field may have changed.
+
+- One recording is kept, in memory only. It stays until a retry has read it, another recording fails, or you quit LocalFlow. It is never saved to the evaluation folder.
+- Canceling a recording yourself discards its audio. Recordings under half a second are not kept.
+- If the microphone changes while you speak (for example, headphones disconnect), LocalFlow finishes with what it heard so far, inserts it as usual and shows **Recording ended early**. It does not continue on the new microphone.
+
 ## Insertion and privacy
 
 - Audio is captured only after an explicit recording action, processed in memory by the selected local recognizer, and never recorded to disk by LocalFlow. No account, API key, subscription, cloud transcription, analytics, or external runtime. The only network use is the explicitly confirmed Parakeet model download.
@@ -63,7 +71,7 @@ Saved terms are passed to `AnalysisContext.contextualStrings[.general]` before a
 - Automatic insertion captures an external editable field and validates the app, exact field, protection, text, and selection again before delivery. Changed focus, caret, or content prevents insertion where the accessibility attributes are available. Password fields and unknown roles are rejected. Custom editors may need **Copy text**.
 - LocalFlow requests Command–V in the captured process. Direct Accessibility text writes are not used: they can report success without changing an app-controlled editor. Where an exact expected text value can be computed, LocalFlow checks the destination after the paste; otherwise it reports delivery as unconfirmed. It never presses Return or Send, and never retries a paste automatically.
 - Paste delivery snapshots existing clipboard items and restores them after the bounded delivery check, only if nobody changed the clipboard. Clipboard managers can observe temporary dictation text for every automatic insertion. A very slow destination or quitting during a pending paste can still race with restoration. **Copy text** intentionally replaces the clipboard.
-- Errors, cancellation, stale callbacks, failed finalization, and changed targets cannot trigger automatic insertion. Sleep/lock cancel recording. Closing the preview window cancels preview recording; closing settings does not interrupt external dictation.
+- Errors, cancellation, stale callbacks, failed finalization, and changed targets cannot trigger automatic insertion. Sleep, screen lock and a lost shortcut stop the microphone, insert nothing and keep the recording. Closing the preview window cancels preview recording; closing settings does not interrupt external dictation.
 - Recording has a 120-second cap and an 8-second finalization timeout, scheduled in common run-loop modes so menu tracking cannot suspend them. Keyboard monitoring does not log keys. A shortcut listener that macOS disables for a slow callback is re-enabled automatically; one disabled by secure input is surfaced and requires refresh; the Carbon fallback remains available if it registers successfully.
 
 Both models are US English. There is no AI rewriting, translation, automatic launch at login, vocabulary training, or persistent transcript history. An on-device language-model repair step was evaluated and is not used (see the [benchmark results](../bench/results/)).

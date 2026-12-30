@@ -10,7 +10,7 @@ private final class SectionDocumentView: NSView {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let dictation = Dictation()
+    let dictation = Dictation()
     private let insertion = TextInsertion()
     private let keys = DictationKeyMonitor()
     private var statusItem: NSStatusItem!
@@ -38,6 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var cleanupConfig = TranscriptCleanup()
     private var lastResultMessage: String?
     private var copyOriginalButton: NSButton!
+    private var retryButton: NSButton!
+    private var retryItem: NSMenuItem!
+    /// The current session re-transcribes a kept recording; its words are shown here, never pasted.
+    private var isRetry = false
+    /// What to say after unlocking when a recording was interrupted while nobody could see the notice.
+    private var keptWhileAway: String?
     private let editsSummary = NSTextField(wrappingLabelWithString: "")
     private let correctionsEditor = NSTextView()
     private let correctionsStatus = NSTextField(wrappingLabelWithString: "")
@@ -93,21 +99,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dictation.onComplete = { [weak self] delivered in
             guard let self else { return }
             self.lastDelivery = delivered
-            let result = self.isPreview ? "Preview ready. Copy it, or use Right Option from another app to insert directly." : self.insertion.insert(delivered.text)
+            let result = self.isRetry ? "Recording recovered. Nothing was inserted; use Copy text." : self.isPreview ? "Preview ready. Copy it, or use Right Option from another app to insert directly." : self.insertion.insert(delivered.text)
             var pasteMs: Double?
-            if let released = self.dictation.releasedAt {
+            if !self.isRetry, let released = self.dictation.releasedAt {
                 pasteMs = TranscriptFinisher.milliseconds(released.duration(to: .now))
                 timingLog.log("release_to_paste_ms=\(pasteMs!, privacy: .public) preview=\(self.isPreview, privacy: .public)")
             }
             self.saveToArchive(delivered, outcome: result, pasteMs: pasteMs)
-            self.notify(result)
+            self.notify(result, microphoneChanged: self.dictation.microphoneChanged)
+        }
+        dictation.willFinishEarly = { [weak self] in
+            guard let self, !self.isPreview else { return }
+            self.insertion.retargetToFocusedField()
         }
         insertion.onDelivery = { [weak self] result in
             if let released = self?.dictation.releasedAt {
                 timingLog.log("release_to_delivery_check_ms=\(TranscriptFinisher.milliseconds(released.duration(to: .now)), privacy: .public) confirmed=\(result.hasPrefix("Inserted"), privacy: .public)")
             }
             if let self, let id = self.archiveID { try? self.archive.update(id) { $0.outcome = result } }
-            self?.notify(result)
+            self?.notify(result, microphoneChanged: self?.dictation.microphoneChanged == true)
         }
         keys.isActive = { [weak self] in self?.dictation.session.phase != .idle }
         keys.onStart = { [weak self] in self?.startDictation(preview: false) }
@@ -124,21 +134,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keys.onAvailabilityChange = { [weak self] available in
             guard let self else { return }
             eventLog.log("shortcut listener available=\(available, privacy: .public)")
-            if !available && self.dictation.session.phase != .idle { self.keys.reset(); self.dictation.cancel(reason: "shortcut listener unavailable") }
+            if !available && self.dictation.session.phase != .idle { self.keys.reset(); self.dictation.interrupt("Recording stopped because the shortcut became unavailable.") }
             self.refresh()
         }
         _ = keys.start()
         registerHotkey()
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        let workspace: [(Notification.Name, @MainActor (AppDelegate) -> Void)] = [
+            (NSWorkspace.willSleepNotification, { $0.suspendDictation(untilWake: true) }),
+            (NSWorkspace.sessionDidResignActiveNotification, { $0.suspendDictation() }),
+            (NSWorkspace.didWakeNotification, { $0.resumeDictation(afterWake: true) }),
+            (NSWorkspace.sessionDidBecomeActiveNotification, { $0.resumeDictation() })
+        ]
+        for (name, action) in workspace {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.keys.reset(); self?.dictation.suspend() }
+                MainActor.assumeIsolated { if let self { action(self) } }
             })
         }
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dictation.resume() }
-            })
-        }
+        // Locking the screen neither sleeps the Mac nor resigns the session, so it needs its own notices.
+        // They must arrive at once: AppKit holds distributed notifications for an app that is not in front.
+        let system = DistributedNotificationCenter.default()
+        system.addObserver(self, selector: #selector(screenLocked), name: Notification.Name("com.apple.screenIsLocked"), object: nil, suspensionBehavior: .deliverImmediately)
+        system.addObserver(self, selector: #selector(screenUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil, suspensionBehavior: .deliverImmediately)
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSetup() }
         })
@@ -186,6 +202,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         copyItem = NSMenuItem(title: "Copy last transcript", action: #selector(copyTranscript), keyEquivalent: "")
         copyItem.target = self
         menu.addItem(copyItem)
+        retryItem = NSMenuItem(title: "Retry last recording", action: #selector(retryRecording), keyEquivalent: "")
+        retryItem.target = self
+        menu.addItem(retryItem)
         menu.addItem(.separator())
         let show = NSMenuItem(title: "Open LocalFlow…", action: #selector(showWindow), keyEquivalent: "")
         show.target = self
@@ -407,10 +426,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         copyOriginalButton = button("Copy original", #selector(copyOriginal))
         copyOriginalButton.identifier = NSUserInterfaceItemIdentifier("copyOriginal")
         copyOriginalButton.toolTip = "Copy the recognizer's words before cleanup."
+        retryButton = button("Retry", #selector(retryRecording))
+        retryButton.identifier = NSUserInterfaceItemIdentifier("retryRecording")
+        retryButton.toolTip = "Transcribe the recording that did not finish. The words appear here."
         let fixButton = button("Add correction…", #selector(addCorrection))
         fixButton.identifier = NSUserInterfaceItemIdentifier("addCorrection")
         fixButton.toolTip = "Select misheard words in the transcript, then add what you meant."
-        let recovery = NSStackView(views: [fixButton, copyOriginalButton, NSView(), copyButton])
+        let recovery = NSStackView(views: [fixButton, copyOriginalButton, NSView(), retryButton, copyButton])
         recovery.spacing = 8
         recovery.alignment = .centerY
         let controls = NSStackView(views: [toggleButton, cancelButton, NSView(), privacy])
@@ -605,7 +627,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func saveToArchive(_ delivered: DeliveredTranscript, outcome: String, pasteMs: Double?) {
         archiveID = nil
-        guard UserDefaults.standard.bool(forKey: DictationArchive.enabledKey), let audio = dictation.lastAudio, !audio.isEmpty else { return }
+        // A kept recording is promised to stay in memory.
+        guard !isRetry, UserDefaults.standard.bool(forKey: DictationArchive.enabledKey), let audio = dictation.lastAudio, !audio.isEmpty else { return }
         let id = DictationArchive.makeID()
         let entry = DictationArchive.Entry(id: id, created: Date(), split: DictationArchive.split(for: id), duration: Double(audio.count) / 16_000,
                                            recognizer: RecognizerChoice.current.rawValue, cleanupVersion: TranscriptCleanup.version,
@@ -797,7 +820,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 quietIdle = false
             } else {
                 lastResultMessage = dictation.message
-                microphoneIndicator.showFeedback(dictation.message, target: isPreview ? "Preview" : insertion.targetName)
+                microphoneIndicator.showFeedback(dictation.message, target: isPreview ? "Preview" : insertion.targetName, microphoneChanged: dictation.microphoneChanged)
             }
         }
         previousPhase = phase
@@ -828,6 +851,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .foregroundColor: copyButton.isEnabled ? NSColor.black : NSColor.disabledControlTextColor
         ])
         copyItem.isEnabled = copyButton.isEnabled
+        retryButton.isHidden = !dictation.canRetry
+        retryButton.isEnabled = phase == .idle
+        retryItem.isHidden = !dictation.canRetry
+        retryItem.isEnabled = phase == .idle
         statusItem.button?.image = NSImage(systemSymbolName: dictation.microphoneIsOn ? "mic.fill" : "waveform", accessibilityDescription: dictation.microphoneIsOn ? "LocalFlow microphone on" : "LocalFlow microphone off")
         let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         let access = AXIsProcessTrusted()
@@ -854,7 +881,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if hotkeyStatus != noErr { keyState.stringValue += " · backup shortcut unavailable (\(hotkeyStatus))" }
         for field in [modelState, micState, accessState, keyState] { field.textColor = .secondaryLabelColor }
         if (phase != .idle || lastResultMessage != nil) && isPreview {
-            destination.stringValue = "Microphone test · text stays in LocalFlow"
+            destination.stringValue = isRetry ? "Kept recording · text stays in LocalFlow" : "Microphone test · text stays in LocalFlow"
         } else if (phase != .idle || lastResultMessage != nil), let target = insertion.targetName {
             destination.stringValue = "Destination · \(target)"
         } else {
@@ -895,6 +922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard dictation.session.phase == .idle else { return }
         guard !insertion.busy else { notify("The previous paste is finishing. Try again in a moment."); return }
         isPreview = preview
+        isRetry = false
         handsFree = false
         if !preview && !insertion.capture() { notify(insertion.captureMessage); return }
         lastResultMessage = nil
@@ -904,11 +932,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if dictation.session.phase == .idle { notify(dictation.message) }
     }
 
-    private func notify(_ message: String) {
+    @objc private func retryRecording() {
+        guard dictation.canRetry, dictation.session.phase == .idle else { return }
+        guard !insertion.busy else { notify("The previous paste is finishing. Try again in a moment."); return }
+        insertion.finishObservingEdits()
+        isPreview = true
+        isRetry = true
+        handsFree = false
+        lastResultMessage = nil
+        lastDelivery = nil
+        showWindow()
+        dictation.retry()
+        if dictation.session.phase == .idle { notify(dictation.message) }
+    }
+
+    @objc private func screenLocked() { suspendDictation() }
+
+    @objc private func screenUnlocked() {
+        guard !resumeDictation() else { return }
+        // In case the notice arrives before macOS clears its lock flag.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { [weak self] in _ = self?.resumeDictation() } }
+    }
+
+    private func suspendDictation(untilWake: Bool = false) {
+        let interrupted = dictation.session.phase != .idle
+        keys.reset()
+        dictation.suspend(untilWake: untilWake)
+        if interrupted && dictation.message.hasSuffix(keptRecordingNote) { keptWhileAway = dictation.message }
+    }
+
+    @discardableResult
+    private func resumeDictation(afterWake: Bool = false) -> Bool {
+        guard dictation.resume(afterWake: afterWake) else { return false }
+        if let message = keptWhileAway, dictation.canRetry, dictation.session.phase == .idle { notify(message) }
+        keptWhileAway = nil
+        return true
+    }
+
+    private func notify(_ message: String, microphoneChanged: Bool = false) {
         eventLog.log("status: \(message, privacy: .public)")
         lastResultMessage = message
         dictation.show(message)
-        microphoneIndicator.showFeedback(message, target: isPreview ? "Preview" : insertion.targetName)
+        microphoneIndicator.showFeedback(message, target: isPreview ? "Preview" : insertion.targetName, microphoneChanged: microphoneChanged)
     }
 
     @objc private func preview() {
@@ -1018,6 +1083,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dictation.suspend()
         microphoneIndicator.panel.orderOut(nil)
         insertion.restoreClipboardNow()
+        DistributedNotificationCenter.default().removeObserver(self)
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }
         for observer in observers {

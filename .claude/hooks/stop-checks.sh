@@ -38,7 +38,7 @@ if [ -n "$names" ] && ! command -v xcrun >/dev/null 2>&1; then
 elif [ -n "$names" ]; then
   tests=""
   # The CI list: test-indicator-fullscreen.sh and verify-speech.sh take over the screen or need the model.
-  for t in test.sh test-shortcut.sh test-vocabulary.sh test-insertion.sh test-preparation.sh \
+  for t in test.sh test-shortcut.sh test-vocabulary.sh test-insertion.sh test-preparation.sh test-recording.sh \
     test-cleanup.sh test-archive.sh test-finishing.sh test-ui.sh test-indicator.sh; do
     if printf '%s\n' "$t" | grep -qxE "$names" || grep -qE "(^|[^A-Za-z])($names)" "$t"; then tests="$tests$t"$'\n'; fi
   done

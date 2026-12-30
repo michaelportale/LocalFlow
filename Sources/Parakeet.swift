@@ -1,21 +1,26 @@
-import Foundation
+import AVFoundation
 
-/// Buffers 16 kHz mono samples from the microphone tap for batch recognition after release.
+/// Buffers 16 kHz mono samples from the microphone for batch recognition, or for another try after a failure.
 final class SampleBuffer: @unchecked Sendable {
+    static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private let lock = NSLock()
     private var samples: [Float] = []
 
     init() { samples.reserveCapacity(16_000 * 30) }
 
-    func append(_ pointer: UnsafePointer<Float>, count: Int) {
+    /// False when the buffer is not in `format`.
+    @discardableResult
+    func append(_ buffer: AVAudioPCMBuffer) -> Bool {
+        guard let channel = buffer.floatChannelData?[0] else { return false }
         lock.lock()
-        samples.append(contentsOf: UnsafeBufferPointer(start: pointer, count: count))
+        samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         lock.unlock()
+        return true
     }
 
-    func take() -> [Float] {
+    func contents() -> [Float] {
         lock.lock()
-        defer { samples = []; lock.unlock() }
+        defer { lock.unlock() }
         return samples
     }
 }

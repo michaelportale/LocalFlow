@@ -77,6 +77,13 @@ for message in ["Not inserted", "Inserted transcript into the original text fiel
     check(feedback.kind != .success && feedback.duration == 5, "unrecognized feedback containing success words cannot claim success")
 }
 check(IndicatorFeedback.resolve("Cancelled. Nothing was inserted. Any text remains here until your next recording.").kind == .notice, "cancellation is neutral and never an insertion success")
+let keptFeedback = IndicatorFeedback.resolve("Final result timed out. Nothing was inserted. \(keptRecordingNote)")
+check(keptFeedback.kind == .failure && keptFeedback.title == "Recording kept" && keptFeedback.detail.contains("retry"), "a failure that kept the audio says how to get the words back")
+let recoveredFeedback = IndicatorFeedback.resolve("Recording recovered. Nothing was inserted; use Copy text.")
+check(recoveredFeedback.kind == .success && recoveredFeedback.title == "Recording recovered" && recoveredFeedback.duration == 5, "a recovered recording never claims insertion")
+let shortened = IndicatorFeedback.resolve("Inserted transcript into the original text field.", target: "Codex", microphoneChanged: true)
+check(shortened.title == "Inserted into Codex" && shortened.detail.hasPrefix("Microphone changed") && shortened.duration == 5, "an early finish is not reported as an ordinary insertion")
+check(IndicatorFeedback.resolve("Pasting into the original text field…", microphoneChanged: true) == IndicatorFeedback.resolve("Pasting into the original text field…"), "an in-progress paste stays an in-progress paste")
 print("PASS: \(checks) behavioral checks")
 
 // Catch wrong resampling ratios, silent samples, and reuse of the audio tap's memory.

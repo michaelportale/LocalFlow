@@ -2,6 +2,13 @@
 
 Newest first. Dates are commit dates on `main`, except the design-history entry.
 
+## 2026-12-28 - Recordings survive failures
+- Why: a timeout, recognition error, microphone change, sleep or lock threw the audio away, so the words had to be spoken again.
+- The last unfinished recording stays in memory, and **Retry** transcribes it again. The result is shown for copying, never pasted.
+- A microphone change now finishes with what was captured. Locking the screen now stops the microphone; before, only sleep and user switching did.
+- Error messages no longer promise partial text that Parakeet does not produce.
+- Checked with a scripted microphone, and the Apple retry path with synthetic speech. Not yet checked with a real microphone change or screen lock.
+
 ## 2026-12-28 - Cleanup stops changing what was said
 - Why: cleanup matched words without looking at the clause around them. "I'm not free Monday, sorry, Tuesday works" pasted as "I'm not free Tuesday works", and 53 of 93 ordinary test sentences came back changed.
 - A spoken correction now applies only when the words after the cue are a replacement value or a restated phrase. Repeated words are removed only where the words around them show a stutter, and number sequences never are.

@@ -103,10 +103,10 @@ final class MicrophoneIndicator {
         panel.orderFrontRegardless()
     }
 
-    func showFeedback(_ message: String, target: String? = nil) {
+    func showFeedback(_ message: String, target: String? = nil, microphoneChanged: Bool = false) {
         guard state == .off else { return }
         clearFeedback()
-        let feedback = IndicatorFeedback.resolve(message, target: target)
+        let feedback = IndicatorFeedback.resolve(message, target: target, microphoneChanged: microphoneChanged)
         statusLabel.stringValue = feedback.title
         detailLabel.stringValue = feedback.detail
         switch feedback.kind {

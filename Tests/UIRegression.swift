@@ -21,8 +21,14 @@ final class Dictation {
     func start() { startCount += 1; _ = session.start(); onChange?() }
     func stop() { _ = session.stop(); onChange?() }
     func cancel(reason: String = "") { session.cancel(); onChange?() }
-    func suspend() { cancel() }
-    func resume() { refreshStatus() }
+    func suspend(untilWake: Bool = false) { cancel() }
+    var willFinishEarly: (() -> Void)?
+    @discardableResult func resume(afterWake: Bool = false) -> Bool { refreshStatus(); return true }
+    var canRetry = false
+    var microphoneChanged = false
+    var retryCount = 0
+    func retry() { retryCount += 1; _ = session.start(); _ = session.stop(); onChange?() }
+    func interrupt(_ text: String) { session.cancel(); message = text; onChange?() }
     func vocabularyDidChange() {}
     func recognizerDidChange() {}
     func downloadParakeet() {}
@@ -77,6 +83,26 @@ MainActor.assumeIsolated {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/localflow-\(name).png"))
     }
+    let retry = descendants(view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "retryRecording" }!
+    let receipt = descendants(view).compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == "deliveryResult" }!
+    precondition(retry.isHidden, "Retry is offered only when a recording was kept")
+    let dictation = delegate.dictation
+    dictation.cancel()
+    delegate.toggle()
+    dictation.canRetry = true
+    dictation.interrupt("Stopped because this Mac locked or slept. " + keptRecordingNote)
+    precondition(!retry.isHidden && retry.isEnabled, "A kept recording can be retried from the window")
+    window.orderOut(nil)
+    retry.performClick(nil)
+    precondition(dictation.retryCount == 1 && window.isVisible, "Retry shows the window its text will appear in")
+    precondition(!retry.isEnabled, "Retry cannot run twice at once")
+    let id = dictation.session.id!
+    _ = dictation.session.complete(id: id, text: "saved words")
+    dictation.canRetry = false
+    dictation.onChange?()
+    dictation.onComplete?(DeliveredTranscript(raw: "saved words", text: "saved words", edits: [], modelNote: nil))
+    precondition(receipt.stringValue == "Recording recovered. Nothing was inserted; use Copy text.", "Recovered words are shown, never pasted: \(receipt.stringValue)")
+    precondition(retry.isHidden, "Retry disappears once the words are back")
     delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
     print("PASS: dictation leaves settings hidden; explicit reopen shows settings; compact tabs fit minimum width, build label present, native UI rendered; no microphone/model I/O")
 }

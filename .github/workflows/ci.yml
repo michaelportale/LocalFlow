@@ -25,6 +25,8 @@ jobs:
         run: bash test-insertion.sh
       - name: Speech preparation
         run: bash test-preparation.sh
+      - name: Recording recovery checks
+        run: bash test-recording.sh
       - name: Cleanup and corrections
         run: bash test-cleanup.sh
       - name: Archive and edit learning
